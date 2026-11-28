@@ -781,6 +781,27 @@ class InventoryService {
     return affectedProducts.length;
   }
 
+  Future<String?> _getFallbackCategoryUuid() async {
+    for (final c in _localCategories) {
+      if (ProductModel.uuidRegex.hasMatch(c.id)) {
+        return c.id;
+      }
+    }
+    if (_client != null && !_isLocalMode) {
+      try {
+        final res = await _client!
+            .from(AppConstants.tableCategories)
+            .select('id')
+            .limit(1)
+            .maybeSingle();
+        if (res != null && res['id'] != null) {
+          return res['id'].toString();
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<void> _backgroundSyncDeleteCategory(
     String categoryId,
     List<ProductModel> affectedProducts,
@@ -790,13 +811,28 @@ class InventoryService {
       for (final prod in affectedProducts) {
         if (!ProductModel.uuidRegex.hasMatch(prod.id)) continue;
         final validCatIds = prod.categoryIds.where((c) => ProductModel.uuidRegex.hasMatch(c)).toList();
-        await _client!
-            .from(AppConstants.tableProducts)
-            .update({
-              'category_ids': validCatIds,
-              'category_id': validCatIds.isNotEmpty ? validCatIds.first : null,
-            })
-            .eq('id', prod.id);
+        try {
+          await _client!
+              .from(AppConstants.tableProducts)
+              .update({
+                'category_ids': validCatIds,
+                'category_id': validCatIds.isNotEmpty ? validCatIds.first : null,
+              })
+              .eq('id', prod.id);
+        } catch (e) {
+          if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+            final fallbackId = await _getFallbackCategoryUuid();
+            await _client!
+                .from(AppConstants.tableProducts)
+                .update({
+                  'category_ids': validCatIds,
+                  'category_id': ?fallbackId,
+                })
+                .eq('id', prod.id);
+          } else {
+            rethrow;
+          }
+        }
       }
 
       if (ProductModel.uuidRegex.hasMatch(categoryId)) {
@@ -1330,7 +1366,21 @@ class InventoryService {
             case 'create_product':
               final productMap = Map<String, dynamic>.from(action['product']);
               final prod = ProductModel.fromMap(productMap);
-              await _client!.from(AppConstants.tableProducts).insert(prod.toMap(forDatabaseInsert: true));
+              final cPayload = prod.toMap(forDatabaseInsert: true);
+              try {
+                await _client!.from(AppConstants.tableProducts).insert(cPayload);
+              } catch (e) {
+                if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+                  final fallbackId = await _getFallbackCategoryUuid();
+                  if (fallbackId != null) {
+                    cPayload['category_id'] = fallbackId;
+                    cPayload['category_ids'] ??= <String>[];
+                  }
+                  await _client!.from(AppConstants.tableProducts).insert(cPayload);
+                } else {
+                  rethrow;
+                }
+              }
               break;
 
             case 'update_product':
@@ -1338,10 +1388,22 @@ class InventoryService {
               final prod = ProductModel.fromMap(productMap);
               if (ProductModel.uuidRegex.hasMatch(prod.id)) {
                 final uPayload = prod.toMap(forSupabase: true);
-                await _client!
-                    .from(AppConstants.tableProducts)
-                    .update(uPayload)
-                    .eq('id', prod.id);
+                try {
+                  await _client!
+                      .from(AppConstants.tableProducts)
+                      .update(uPayload)
+                      .eq('id', prod.id);
+                } catch (e) {
+                  if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+                    uPayload.remove('category_id');
+                    await _client!
+                        .from(AppConstants.tableProducts)
+                        .update(uPayload)
+                        .eq('id', prod.id);
+                  } else {
+                    rethrow;
+                  }
+                }
               }
               break;
 
@@ -1359,7 +1421,19 @@ class InventoryService {
               if (ProductModel.uuidRegex.hasMatch(prod.id)) {
                 rPayload['id'] = prod.id;
               }
-              await _client!.from(AppConstants.tableProducts).upsert(rPayload);
+              try {
+                await _client!.from(AppConstants.tableProducts).upsert(rPayload);
+              } catch (e) {
+                if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+                  final fallbackId = await _getFallbackCategoryUuid();
+                  if (fallbackId != null) {
+                    rPayload['category_id'] = fallbackId;
+                  }
+                  await _client!.from(AppConstants.tableProducts).upsert(rPayload);
+                } else {
+                  rethrow;
+                }
+              }
               break;
 
             case 'bulk_add_master_cat':
@@ -1428,10 +1502,22 @@ class InventoryService {
                       .map((e) => e.toString())
                       .where((c) => ProductModel.uuidRegex.hasMatch(c))
                       .toList();
-                  await _client!.from(AppConstants.tableProducts).update({
-                    'category_ids': cIds,
-                    'category_id': cIds.isNotEmpty ? cIds.first : null,
-                  }).eq('id', pId);
+                  try {
+                    await _client!.from(AppConstants.tableProducts).update({
+                      'category_ids': cIds,
+                      'category_id': cIds.isNotEmpty ? cIds.first : null,
+                    }).eq('id', pId);
+                  } catch (e) {
+                    if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+                      final fallbackId = await _getFallbackCategoryUuid();
+                      await _client!.from(AppConstants.tableProducts).update({
+                        'category_ids': cIds,
+                        'category_id': ?fallbackId,
+                      }).eq('id', pId);
+                    } else {
+                      rethrow;
+                    }
+                  }
                 }
               }
               if (catId != null && ProductModel.uuidRegex.hasMatch(catId)) {
@@ -1946,8 +2032,29 @@ class InventoryService {
       }
     } catch (e) {
       debugPrint('Aviso ao inserir produto no Supabase em segundo plano (tentando fallback): $e');
-      // Fallback gracioso caso a coluna subcategories ainda não exista no Supabase
-      if (e.toString().contains('subcategories') || e.toString().contains('PGRST204')) {
+      if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+        final fallbackId = await _getFallbackCategoryUuid();
+        if (fallbackId != null) {
+          payload['category_id'] = fallbackId;
+          payload['category_ids'] ??= <String>[];
+        }
+        try {
+          final resCat = await _client!
+              .from(AppConstants.tableProducts)
+              .insert(payload)
+              .select()
+              .maybeSingle();
+          if (resCat != null) {
+            savedProduct = ProductModel.fromMap(resCat, categoryNames: newProduct.categoryNames);
+            inserted = true;
+          }
+        } catch (eCat) {
+          await LocalCacheService.instance.queueSyncAction({
+            'action_type': 'create_product',
+            'product': newProduct.toMap(),
+          });
+        }
+      } else if (e.toString().contains('subcategories') || e.toString().contains('PGRST204')) {
         payload.remove('subcategories');
         try {
           final res2 = await _client!
@@ -2067,8 +2174,20 @@ class InventoryService {
           .update(payload)
           .eq('id', updated.id);
     } catch (e) {
-      // Fallback gracioso caso a coluna subcategories ainda não exista no Supabase
-      if (e.toString().contains('subcategories') || e.toString().contains('PGRST204')) {
+      if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+        payload.remove('category_id');
+        try {
+          await _client!
+              .from(AppConstants.tableProducts)
+              .update(payload)
+              .eq('id', updated.id);
+        } catch (_) {
+          await LocalCacheService.instance.queueSyncAction({
+            'action_type': 'update_product',
+            'product': updated.toMap(),
+          });
+        }
+      } else if (e.toString().contains('subcategories') || e.toString().contains('PGRST204')) {
         payload.remove('subcategories');
         try {
           await _client!

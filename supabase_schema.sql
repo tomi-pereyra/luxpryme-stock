@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS public.products (
 );
 
 -- Migração Segura: Adiciona novas colunas caso a tabela já existisse
+ALTER TABLE public.products ALTER COLUMN category_id DROP NOT NULL;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS internal_code TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS manufacturer_code TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode TEXT;
