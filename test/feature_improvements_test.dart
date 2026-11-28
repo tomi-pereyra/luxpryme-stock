@@ -1308,7 +1308,7 @@ void main() {
       expect(archivedReport.map((p) => p.id).toList(), equals(['r4']));
     });
 
-    test('Unidade de medida do produto (Unidade, Peso, Metro, Volume) persiste localmente e sincroniza com Supabase', () async {
+    test('Unidade de medida completa (un, K, M, L) e quantidades com decimais persistem localmente e sincronizam com Supabase', () async {
       final service = InventoryService.instance;
       service.setMode(localMode: true);
 
@@ -1318,41 +1318,67 @@ void main() {
         internalCode: 'CAB-15',
         masterCategories: ['producao'],
         categoryIds: [],
-        quantity: 250,
-        unit: 'm',
+        quantity: 25.5,
+        minQuantity: 2.5,
+        unit: 'M',
       );
-      expect(prodMetro.unitSymbol, equals('m'));
+      expect(prodMetro.unitSymbol, equals('M'));
       expect(prodMetro.unitCategory, equals('metro'));
-      expect(prodMetro.unitCategoryLabel, equals('Metro'));
+      expect(prodMetro.unitCategoryLabel, equals('Metro (M)'));
+      expect(prodMetro.allowsDecimals, isTrue);
 
-      // Verifica serialização para o Supabase via master_categories (__unit:m__)
+      // Verifica serialização para o Supabase via master_categories (__unit:M__, __qty:25.5__, __minqty:2.5__)
       final supaMap = prodMetro.toMap(forSupabase: true);
-      expect(supaMap['master_categories'], containsAll(['producao', '__unit:m__']));
+      expect(supaMap['quantity'], equals(26)); // Coluna INTEGER recebe valor arredondado
+      expect(supaMap['min_quantity'], equals(3));
+      expect(supaMap['master_categories'], containsAll(['producao', '__unit:M__', '__qty:25.5__', '__minqty:2.5__']));
       final restoredFromSupa = ProductModel.fromMap(supaMap);
-      expect(restoredFromSupa.unitSymbol, equals('m'));
+      expect(restoredFromSupa.unitSymbol, equals('M'));
+      expect(restoredFromSupa.quantity, equals(25.5));
+      expect(restoredFromSupa.minQuantity, equals(2.5));
       expect(restoredFromSupa.masterCategories, equals(['producao']));
 
-      // Criação e edição da forma de contagem (Metro -> Peso kg -> Volume L -> Unidade un)
+      // Criação e edição da forma de contagem (Metro M -> Peso K -> Volume L -> Unidade un) com decimais
       await service.createProduct(prodMetro, pin: '2026');
       var stored = service.currentProducts.firstWhere((p) => p.id == 'prod-unit-metro');
-      expect(stored.unitSymbol, equals('m'));
+      expect(stored.unitSymbol, equals('M'));
+      expect(stored.quantity, equals(25.5));
 
-      await service.updateProduct(stored.copyWith(unit: 'kg', quantity: 15));
+      await service.updateProduct(stored.copyWith(unit: 'K', quantity: 1.75, minQuantity: 0.5));
       stored = service.currentProducts.firstWhere((p) => p.id == 'prod-unit-metro');
-      expect(stored.unitSymbol, equals('kg'));
-      expect(stored.unitCategoryLabel, equals('Peso'));
+      expect(stored.unitSymbol, equals('K'));
+      expect(stored.unitCategoryLabel, equals('Quilo (K)'));
+      expect(stored.quantity, equals(1.75));
+      expect(stored.minQuantity, equals(0.5));
 
-      await service.updateProduct(stored.copyWith(unit: 'L', quantity: 5));
+      await service.updateProduct(stored.copyWith(unit: 'L', quantity: 0.25));
       stored = service.currentProducts.firstWhere((p) => p.id == 'prod-unit-metro');
       expect(stored.unitSymbol, equals('L'));
-      expect(stored.unitCategoryLabel, equals('Volume'));
+      expect(stored.unitCategoryLabel, equals('Litro (L)'));
+      expect(stored.quantity, equals(0.25));
       final supaVolMap = stored.toMap(forSupabase: true);
-      expect(ProductModel.fromMap(supaVolMap).unitSymbol, equals('L'));
+      final restoredVol = ProductModel.fromMap(supaVolMap);
+      expect(restoredVol.unitSymbol, equals('L'));
+      expect(restoredVol.quantity, equals(0.25));
+
+      // Teste de formatação e parse de decimais com vírgula ou ponto
+      expect(ProductModel.parseQuantity('1,5'), equals(1.5));
+      expect(ProductModel.parseQuantity('0.25'), equals(0.25));
+      expect(ProductModel.formatQuantity(1.5), equals('1,5'));
+      expect(ProductModel.formatQuantity(10.0), equals('10'));
+
+      // Unidades legadas (kg, g, m, cm, ml) são normalizadas para K, M, L
+      expect(ProductModel.normalizeUnit('kg'), equals('K'));
+      expect(ProductModel.normalizeUnit('g'), equals('K'));
+      expect(ProductModel.normalizeUnit('m'), equals('M'));
+      expect(ProductModel.normalizeUnit('cm'), equals('M'));
+      expect(ProductModel.normalizeUnit('ml'), equals('L'));
 
       await service.updateProduct(stored.copyWith(unit: 'un', quantity: 100));
       stored = service.currentProducts.firstWhere((p) => p.id == 'prod-unit-metro');
       expect(stored.unitSymbol, equals('un'));
-      expect(stored.unitCategoryLabel, equals('Unidade'));
+      expect(stored.unitCategoryLabel, equals('Unidade (un)'));
+      expect(stored.allowsDecimals, isFalse);
     });
 
     test('bulkChangeProductsCategory seleciona produtos dentro de uma categoria e troca para outra categoria', () async {

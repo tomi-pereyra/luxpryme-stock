@@ -671,7 +671,7 @@ class _BatchAddMasterCategoryDialogState
                                             ),
                                           ),
                                         Text(
-                                          'Estoque: ${product.quantity} un',
+                                          'Estoque: ${ProductModel.formatQuantity(product.quantity)} ${product.unitSymbol}',
                                           style: GoogleFonts.inter(
                                             fontSize: 11,
                                             color: AppColors.textSecondary,

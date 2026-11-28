@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../data/models/product_model.dart';
 import '../../../data/models/stock_conflict_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'pin_confirmation_dialog.dart';
@@ -111,16 +112,16 @@ class _StockConflictDialogState extends State<StockConflictDialog> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Saldo atual no sistema: ${conflict.currentQuantity} un',
+                  'Saldo atual no sistema: ${ProductModel.formatQuantity(conflict.currentQuantity)} un',
                   style: GoogleFonts.inter(fontSize: 12, color: AppColors.stockZero, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: qtyController,
-                  keyboardType: TextInputType.number,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   decoration: const InputDecoration(
-                    labelText: 'Quantidade Física Contada (un)*',
-                    hintText: 'Ex: 15',
+                    labelText: 'Quantidade Física Contada*',
+                    hintText: 'Ex: 15 ou 1,5',
                     isDense: true,
                   ),
                 ),
@@ -152,7 +153,7 @@ class _StockConflictDialogState extends State<StockConflictDialog> {
               ),
               ElevatedButton(
                 onPressed: () {
-                  final qty = int.tryParse(qtyController.text.trim());
+                  final qty = ProductModel.parseQuantity(qtyController.text);
                   if (qty == null || qty < 0) {
                     setDialogState(() => localError = 'Informe uma quantidade válida (>= 0).');
                     return;
@@ -173,7 +174,8 @@ class _StockConflictDialogState extends State<StockConflictDialog> {
 
     if (result != true || !mounted) return;
 
-    final newQty = int.parse(qtyController.text.trim());
+    final newQty = ProductModel.parseQuantity(qtyController.text) ?? 0;
+    final formattedNew = ProductModel.formatQuantity(newQty);
     final pin = pinController.text.trim();
 
     setState(() => _isProcessing = true);
@@ -183,13 +185,13 @@ class _StockConflictDialogState extends State<StockConflictDialog> {
         productId: conflict.productId,
         newQuantity: newQty,
         masterPin: pin,
-        note: 'Resolução de Conflito: Contagem física confirmada em $newQty un.',
+        note: 'Resolução de Conflito: Contagem física confirmada em $formattedNew.',
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: AppColors.stockNormal,
-            content: Text('Saldo de "${conflict.productName}" atualizado para $newQty un com sucesso.'),
+            content: Text('Saldo de "${conflict.productName}" atualizado para $formattedNew com sucesso.'),
           ),
         );
       }
@@ -396,7 +398,7 @@ class _StockConflictDialogState extends State<StockConflictDialog> {
                                       border: Border.all(color: const Color(0xFFF87171)),
                                     ),
                                     child: Text(
-                                      'Saldo: ${c.currentQuantity} un',
+                                      'Saldo: ${ProductModel.formatQuantity(c.currentQuantity)}',
                                       style: GoogleFonts.inter(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w800,

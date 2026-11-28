@@ -10,38 +10,41 @@ class CartService extends ChangeNotifier {
 
   List<CartItemModel> get items => List.unmodifiable(_items);
   int get itemCount => _items.length;
-  int get totalPieces =>
-      _items.fold(0, (sum, item) => sum + item.quantity);
+  double get totalPieces =>
+      _items.fold(0.0, (sum, item) => sum + item.quantity);
   bool get isEmpty => _items.isEmpty;
 
   void addItem({
     required ProductModel product,
-    required int quantity,
+    required num quantity,
     required bool isWithdrawal,
   }) {
-    if (quantity <= 0) return;
+    final qty = quantity.toDouble();
+    if (qty <= 0) return;
 
     final index = _items.indexWhere((item) =>
         item.product.id == product.id && item.isWithdrawal == isWithdrawal);
 
     if (index != -1) {
-      _items[index].quantity += quantity;
+      _items[index].quantity =
+          ((_items[index].quantity + qty) * 1000).roundToDouble() / 1000;
     } else {
       _items.add(CartItemModel(
         product: product,
-        quantity: quantity,
+        quantity: qty,
         isWithdrawal: isWithdrawal,
       ));
     }
     notifyListeners();
   }
 
-  void updateQuantity(int index, int newQuantity) {
+  void updateQuantity(int index, num newQuantity) {
+    final qty = (newQuantity.toDouble() * 1000).roundToDouble() / 1000;
     if (index >= 0 && index < _items.length) {
-      if (newQuantity <= 0) {
+      if (qty <= 0) {
         _items.removeAt(index);
       } else {
-        _items[index].quantity = newQuantity;
+        _items[index].quantity = qty;
       }
       notifyListeners();
     }

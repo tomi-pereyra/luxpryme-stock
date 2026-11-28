@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../data/models/product_model.dart';
 import '../../../data/services/cart_service.dart';
 import '../../../data/services/inventory_service.dart';
 import 'batch_add_to_cart_dialog.dart';
@@ -131,7 +132,7 @@ class _CartModalState extends State<CartModal> {
       );
 
       final totalItems = CartService.instance.itemCount;
-      final totalPieces = CartService.instance.totalPieces;
+      final totalPieces = ProductModel.formatQuantity(CartService.instance.totalPieces);
       CartService.instance.clear();
 
       if (mounted) {
@@ -140,7 +141,7 @@ class _CartModalState extends State<CartModal> {
           SnackBar(
             backgroundColor: AppColors.stockNormal,
             content: Text(
-              'Sucesso! Movimentação de $totalPieces peças ($totalItems itens) concluída e registrada.',
+              'Sucesso! Movimentação de $totalPieces un/medida ($totalItems itens) concluída e registrada.',
               style: GoogleFonts.inter(fontWeight: FontWeight.w600),
             ),
           ),
@@ -198,7 +199,7 @@ class _CartModalState extends State<CartModal> {
                               ),
                             ),
                             Text(
-                              '${items.length} itens • ${CartService.instance.totalPieces} peças no total',
+                              '${items.length} itens • ${ProductModel.formatQuantity(CartService.instance.totalPieces)} no total',
                               style: GoogleFonts.inter(
                                 fontSize: 12,
                                 color: AppColors.textSecondary,
@@ -335,7 +336,7 @@ class _CartModalState extends State<CartModal> {
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                         Text(
-                                          'Estoque atual: ${item.product.quantity} ${item.product.unitSymbol}',
+                                          'Estoque atual: ${ProductModel.formatQuantity(item.product.quantity)} ${item.product.unitSymbol}',
                                           style: GoogleFonts.inter(
                                             fontSize: 11,
                                             color: AppColors.textSecondary,
@@ -356,7 +357,7 @@ class _CartModalState extends State<CartModal> {
                                         },
                                       ),
                                       Text(
-                                        '${item.quantity} ${item.product.unitSymbol}',
+                                        '${ProductModel.formatQuantity(item.quantity)} ${item.product.unitSymbol}',
                                         style: GoogleFonts.inter(
                                           fontSize: 14,
                                           fontWeight: FontWeight.w800,
@@ -455,12 +456,13 @@ class _CartModalState extends State<CartModal> {
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final isNarrow = constraints.maxWidth < 420;
+                      final formattedTotal = ProductModel.formatQuantity(CartService.instance.totalPieces);
                       if (isNarrow) {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Text(
-                              'Total a movimentar: ${CartService.instance.totalPieces} un',
+                              'Total a movimentar: $formattedTotal un/medida',
                               textAlign: TextAlign.center,
                               style: GoogleFonts.inter(
                                 fontSize: 13,
@@ -493,7 +495,7 @@ class _CartModalState extends State<CartModal> {
                         children: [
                           Expanded(
                             child: Text(
-                              'Total a movimentar: ${CartService.instance.totalPieces} un',
+                              'Total a movimentar: $formattedTotal un/medida',
                               style: GoogleFonts.inter(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,

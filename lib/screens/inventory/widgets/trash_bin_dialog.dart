@@ -409,7 +409,7 @@ class _TrashBinDialogState extends State<TrashBinDialog> {
                                           ),
                                         ),
                                       Text(
-                                        'Estoque: ${product.quantity} ${product.unitSymbol}',
+                                        'Estoque: ${ProductModel.formatQuantity(product.quantity)} ${product.unitSymbol}',
                                         style: GoogleFonts.inter(
                                           fontSize: 11,
                                           fontWeight: FontWeight.w600,

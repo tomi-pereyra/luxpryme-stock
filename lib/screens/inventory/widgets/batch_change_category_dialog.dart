@@ -772,7 +772,7 @@ class _BatchChangeCategoryDialogState extends State<BatchChangeCategoryDialog> {
                                                       ),
                                                     ),
                                                   Text(
-                                                    'Estoque: ${product.quantity} ${product.unitSymbol}',
+                                                    'Estoque: ${ProductModel.formatQuantity(product.quantity)} ${product.unitSymbol}',
                                                     style: GoogleFonts.inter(
                                                       fontSize: 11,
                                                       color: AppColors

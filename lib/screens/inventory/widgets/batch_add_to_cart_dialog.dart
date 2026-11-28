@@ -45,7 +45,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
   bool _isWithdrawal = true; // Padrão: Retirar do estoque (Saída)
 
   /// Mapa de productId -> quantidade selecionada (> 0)
-  final Map<String, int> _selectedQuantities = {};
+  final Map<String, double> _selectedQuantities = {};
   final Map<String, ProductModel> _selectedProductsById = {};
   final Map<String, TextEditingController> _qtyControllers = {};
   final Map<String, FocusNode> _qtyFocusNodes = {};
@@ -128,7 +128,9 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
     return _qtyControllers.putIfAbsent(product.id, () {
       final currentQty = _selectedQuantities[product.id];
       return TextEditingController(
-        text: currentQty != null && currentQty > 0 ? '$currentQty' : '',
+        text: currentQty != null && currentQty > 0
+            ? ProductModel.formatQuantity(currentQty)
+            : '',
       );
     });
   }
@@ -164,16 +166,23 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
               'O item "${product.name}" está com estoque 0 ${product.unitSymbol} e não pode ser retirado.';
           return;
         }
-        final typed = int.tryParse(ctrl.text.trim()) ?? 0;
-        final initialQty = typed > 0 ? typed : 1;
+        final parsed = ProductModel.parseQuantity(ctrl.text);
+        final typed = parsed != null
+            ? (product.allowsDecimals ? parsed : parsed.roundToDouble())
+            : 0.0;
+        final double defaultInitial =
+            (_isWithdrawal && product.quantity > 0 && product.quantity < 1)
+                ? product.quantity
+                : 1.0;
+        final double initialQty = typed > 0 ? typed : defaultInitial;
         if (_isWithdrawal && initialQty > product.quantity) {
           _errorMessage =
-              'Estoque disponível de "${product.name}" é ${product.quantity} ${product.unitSymbol}.';
+              'Estoque disponível de "${product.name}" é ${ProductModel.formatQuantity(product.quantity)} ${product.unitSymbol}.';
           return;
         }
         _selectedQuantities[product.id] = initialQty;
         _selectedProductsById[product.id] = product;
-        ctrl.text = '$initialQty';
+        ctrl.text = ProductModel.formatQuantity(initialQty);
         ctrl.selection = TextSelection(
           baseOffset: 0,
           extentOffset: ctrl.text.length,
@@ -185,33 +194,35 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
   }
 
   void _onQuantityChanged(ProductModel product, String rawValue) {
-    final clean = rawValue.trim();
-    final parsed = int.tryParse(clean) ?? 0;
+    final parsed = ProductModel.parseQuantity(rawValue);
+    final qty = parsed != null
+        ? (product.allowsDecimals ? parsed : parsed.roundToDouble())
+        : 0.0;
 
     setState(() {
       _errorMessage = null;
-      if (parsed <= 0) {
+      if (qty <= 0) {
         _selectedQuantities.remove(product.id);
         _selectedProductsById.remove(product.id);
         return;
       }
 
-      if (_isWithdrawal && parsed > product.quantity) {
+      if (_isWithdrawal && qty > product.quantity) {
         _errorMessage =
-            'Atenção: Estoque disponível de "${product.name}" é ${product.quantity} ${product.unitSymbol}.';
+            'Atenção: Estoque disponível de "${product.name}" é ${ProductModel.formatQuantity(product.quantity)} ${product.unitSymbol}.';
       }
 
-      _selectedQuantities[product.id] = parsed;
+      _selectedQuantities[product.id] = qty;
       _selectedProductsById[product.id] = product;
       _preserveSearchAndClearInput();
     });
   }
 
-  void _stepQuantity(ProductModel product, int delta) {
+  void _stepQuantity(ProductModel product, num delta) {
     final ctrl = _getQtyController(product);
     final current = _selectedQuantities[product.id] ??
-        (int.tryParse(ctrl.text.trim()) ?? 0);
-    final next = current + delta;
+        (ProductModel.parseQuantity(ctrl.text) ?? 0.0);
+    final next = ((current + delta.toDouble()) * 1000).roundToDouble() / 1000;
 
     setState(() {
       _errorMessage = null;
@@ -223,12 +234,12 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
       }
       if (_isWithdrawal && next > product.quantity) {
         _errorMessage =
-            'Estoque máximo disponível de "${product.name}" é ${product.quantity} ${product.unitSymbol}.';
+            'Estoque máximo disponível de "${product.name}" é ${ProductModel.formatQuantity(product.quantity)} ${product.unitSymbol}.';
         return;
       }
       _selectedQuantities[product.id] = next;
       _selectedProductsById[product.id] = product;
-      ctrl.text = '$next';
+      ctrl.text = ProductModel.formatQuantity(next);
       _preserveSearchAndClearInput();
     });
   }
@@ -244,7 +255,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
         if (prod != null && qty > prod.quantity) {
           setState(() {
             _errorMessage =
-                'Não é possível retirar $qty ${prod.unitSymbol} de "${prod.name}" (disponível: ${prod.quantity} ${prod.unitSymbol}).';
+                'Não é possível retirar ${ProductModel.formatQuantity(qty)} ${prod.unitSymbol} de "${prod.name}" (disponível: ${ProductModel.formatQuantity(prod.quantity)} ${prod.unitSymbol}).';
           });
           return;
         }
@@ -252,7 +263,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
     }
 
     int addedCount = 0;
-    int totalUnits = 0;
+    double totalUnits = 0;
 
     for (final entry in _selectedQuantities.entries) {
       final prod = _selectedProductsById[entry.key];
@@ -264,12 +275,13 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
           isWithdrawal: _isWithdrawal,
         );
         addedCount++;
-        totalUnits += qty;
+        totalUnits = ((totalUnits + qty) * 1000).roundToDouble() / 1000;
       }
     }
 
     Navigator.of(context).pop();
 
+    final formattedTotal = ProductModel.formatQuantity(totalUnits);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.primaryDark,
@@ -280,7 +292,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '$addedCount produto(s) ($totalUnits un/medida) adicionados ao carrinho!',
+                '$addedCount produto(s) ($formattedTotal un/medida) adicionados ao carrinho!',
                 style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
               ),
             ),
@@ -305,7 +317,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
         _isWithdrawal ? AppColors.primaryContainer : const Color(0xFFDCFCE7);
     final totalSelectedItems = _selectedQuantities.length;
     final totalSelectedQuantity =
-        _selectedQuantities.values.fold<int>(0, (sum, q) => sum + q);
+        _selectedQuantities.values.fold<double>(0, (sum, q) => sum + q);
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
@@ -758,7 +770,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
                                           ),
                                         ),
                                         Text(
-                                          'Disp: ${product.quantity} ${product.unitSymbol}',
+                                          'Disp: ${ProductModel.formatQuantity(product.quantity)} ${product.unitSymbol}',
                                           style: GoogleFonts.inter(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
@@ -800,15 +812,19 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
                                     ),
                                   if (isSelected) const SizedBox(width: 4),
                                   SizedBox(
-                                    width: 84,
+                                    width: 88,
                                     height: 36,
                                     child: TextField(
                                       controller: qtyCtrl,
                                       focusNode: qtyFocus,
-                                      keyboardType: TextInputType.number,
+                                      keyboardType: TextInputType.numberWithOptions(
+                                        decimal: product.allowsDecimals,
+                                      ),
                                       textAlign: TextAlign.center,
                                       inputFormatters: [
-                                        FilteringTextInputFormatter.digitsOnly,
+                                        product.allowsDecimals
+                                            ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
+                                            : FilteringTextInputFormatter.digitsOnly,
                                       ],
                                       style: GoogleFonts.inter(
                                         fontSize: 13.5,
@@ -818,7 +834,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
                                             : AppColors.textPrimary,
                                       ),
                                       decoration: InputDecoration(
-                                        hintText: 'Qtd',
+                                        hintText: product.allowsDecimals ? '0,0' : 'Qtd',
                                         hintStyle: GoogleFonts.inter(
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w500,
@@ -910,7 +926,7 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
                 children: [
                   Expanded(
                     child: Text(
-                      '$totalSelectedItems item(ns) • Total: $totalSelectedQuantity un/medida',
+                      '$totalSelectedItems item(ns) • Total: ${ProductModel.formatQuantity(totalSelectedQuantity)} un/medida',
                       style: GoogleFonts.inter(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,

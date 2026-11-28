@@ -32,7 +32,10 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
   }
 
   Future<void> _submitAdjustment() async {
-    final int? amount = int.tryParse(_amountController.text.trim());
+    final parsed = ProductModel.parseQuantity(_amountController.text);
+    final double? amount = parsed != null
+        ? (widget.product.allowsDecimals ? parsed : parsed.roundToDouble())
+        : null;
     if (amount == null || amount <= 0) {
       setState(() {
         _errorMessage = 'Informe um valor numérico maior que 0.';
@@ -48,13 +51,16 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
       return;
     }
 
-    final int delta = _isAddition ? amount : -amount;
-    final int simulatedNewStock = widget.product.quantity + delta;
+    final double delta = _isAddition ? amount : -amount;
+    final double simulatedNewStock =
+        ((widget.product.quantity + delta) * 1000).roundToDouble() / 1000;
+    final unit = widget.product.unitSymbol;
+    final formattedAmount = ProductModel.formatQuantity(amount);
 
     if (simulatedNewStock < 0) {
       setState(() {
         _errorMessage =
-            'Atenção: O estoque atual é de ${widget.product.quantity} un. Não é possível retirar $amount un.';
+            'Atenção: O estoque atual é de ${ProductModel.formatQuantity(widget.product.quantity)} $unit. Não é possível retirar $formattedAmount $unit.';
       });
       return;
     }
@@ -78,8 +84,8 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
             backgroundColor: _isAddition ? AppColors.stockNormal : AppColors.primary,
             content: Text(
               _isAddition
-                  ? 'Entrada registrada com sucesso! (+ $amount un)'
-                  : 'Saída registrada com sucesso! (- $amount un)',
+                  ? 'Entrada registrada com sucesso! (+ $formattedAmount $unit)'
+                  : 'Saída registrada com sucesso! (- $formattedAmount $unit)',
               style: GoogleFonts.inter(fontWeight: FontWeight.w600),
             ),
           ),
@@ -100,7 +106,8 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final int currentStock = widget.product.quantity;
+    final double currentStock = widget.product.quantity;
+    final String unit = widget.product.unitSymbol;
 
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -158,7 +165,7 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
                     style: GoogleFonts.inter(fontSize: 13, color: AppColors.textSecondary),
                   ),
                   Text(
-                    '$currentStock unidades',
+                    '${ProductModel.formatQuantity(currentStock)} $unit',
                     style: GoogleFonts.inter(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
@@ -264,8 +271,14 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
             const SizedBox(height: 6),
             TextField(
               controller: _amountController,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              keyboardType: TextInputType.numberWithOptions(
+                decimal: widget.product.allowsDecimals,
+              ),
+              inputFormatters: [
+                widget.product.allowsDecimals
+                    ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
+                    : FilteringTextInputFormatter.digitsOnly,
+              ],
               autofocus: true,
               style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold),
               decoration: InputDecoration(
@@ -273,24 +286,29 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
                   _isAddition ? Icons.add : Icons.remove,
                   color: _isAddition ? AppColors.stockNormal : AppColors.stockZero,
                 ),
-                hintText: '1',
+                hintText: widget.product.allowsDecimals ? 'Ex: 1,5' : '1',
+                suffixText: unit,
               ),
             ),
 
-            // Botões de Atalho Rápido (+10, +50, +100)
+            // Botões de Atalho Rápido
             const SizedBox(height: 10),
             Wrap(
               spacing: 6,
-              children: [1, 5, 10, 50, 100].map((numVal) {
+              children: (widget.product.allowsDecimals
+                      ? <num>[0.5, 1, 2, 5, 10]
+                      : <num>[1, 5, 10, 50, 100])
+                  .map((numVal) {
+                final formattedVal = ProductModel.formatQuantity(numVal);
                 return OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     minimumSize: const Size(0, 30),
                   ),
                   onPressed: () {
-                    _amountController.text = numVal.toString();
+                    _amountController.text = formattedVal;
                   },
-                  child: Text('$numVal un', style: const TextStyle(fontSize: 11)),
+                  child: Text('$formattedVal $unit', style: const TextStyle(fontSize: 11)),
                 );
               }).toList(),
             ),

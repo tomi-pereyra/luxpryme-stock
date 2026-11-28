@@ -221,7 +221,8 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
   ) async {
     final doc = pw.Document();
     final nowStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
-    final totalUnits = reportItems.fold<int>(0, (acc, p) => acc + p.quantity);
+    final totalUnits = reportItems.fold<double>(0, (acc, p) => acc + p.quantity);
+    final formattedTotal = ProductModel.formatQuantity(totalUnits, useThousandSeparator: true);
     final reportTitle = widget.isArchived
         ? 'Relatório de Produtos Arquivados - Setor: $sectorName'
         : 'Relatório de Estoque do Setor: $sectorName';
@@ -232,7 +233,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
       return [
         _sanitizePdfText(code.isEmpty ? '-' : code),
         _sanitizePdfText(p.name),
-        '${p.quantity} ${p.unitSymbol}',
+        '${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}',
       ];
     }).toList();
 
@@ -268,7 +269,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
             pw.SizedBox(height: 2),
             pw.Text(
               _sanitizePdfText(
-                'Ordenação: ${_sortOrder.label}  |  Itens: ${reportItems.length}  |  Soma em estoque: $totalUnits un',
+                'Ordenação: ${_sortOrder.label}  |  Itens: ${reportItems.length}  |  Soma em estoque: $formattedTotal',
               ),
               style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
             ),
@@ -381,7 +382,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
     for (final p in reportItems) {
       final code = (p.internalCode ?? p.code ?? '').trim().replaceAll(';', ',');
       final cleanName = p.name.replaceAll(';', ',');
-      buffer.writeln('${code.isEmpty ? "-" : code};$cleanName;${p.quantity} ${p.unitSymbol}');
+      buffer.writeln('${code.isEmpty ? "-" : code};$cleanName;${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}');
     }
 
     final csvContent = buffer.toString();
@@ -433,7 +434,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
               isArchived: widget.isArchived,
               sortOrder: _sortOrder,
             );
-            final totalUnits = reportItems.fold<int>(0, (sum, p) => sum + p.quantity);
+            final totalUnits = reportItems.fold<double>(0, (sum, p) => sum + p.quantity);
 
             return Dialog(
               insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -608,7 +609,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                             ),
                           ),
                           Text(
-                            'Total em estoque: ${NumberFormat('#,###', 'pt_BR').format(totalUnits)} un',
+                            'Total em estoque: ${ProductModel.formatQuantity(totalUnits, useThousandSeparator: true)}',
                             style: GoogleFonts.inter(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -722,7 +723,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                                 SizedBox(
                                                   width: 85,
                                                   child: Text(
-                                                    '${p.quantity} ${p.unitSymbol}',
+                                                    '${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}',
                                                     textAlign: TextAlign.right,
                                                     style: GoogleFonts.inter(
                                                       fontSize: 12.5,

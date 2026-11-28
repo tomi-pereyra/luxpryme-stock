@@ -20,9 +20,17 @@ class AddToCartDialog extends StatefulWidget {
 }
 
 class _AddToCartDialogState extends State<AddToCartDialog> {
-  final _qtyController = TextEditingController(text: '10');
+  late final TextEditingController _qtyController;
   bool _isWithdrawal = true; // Padrão: Retirar do estoque
   String? _errorMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _qtyController = TextEditingController(
+      text: widget.product.allowsDecimals ? '1' : '10',
+    );
+  }
 
   @override
   void dispose() {
@@ -31,7 +39,10 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
   }
 
   void _confirmAddToCart() {
-    final qty = int.tryParse(_qtyController.text.trim());
+    final parsed = ProductModel.parseQuantity(_qtyController.text);
+    final qty = parsed != null
+        ? (widget.product.allowsDecimals ? parsed : parsed.roundToDouble())
+        : null;
     if (qty == null || qty <= 0) {
       setState(() => _errorMessage = 'Informe uma quantidade maior que zero.');
       return;
@@ -41,7 +52,7 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
       final u = widget.product.unitSymbol;
       setState(() {
         _errorMessage =
-            'Atenção: O estoque atual é de ${widget.product.quantity} $u. Você não pode retirar $qty $u.';
+            'Atenção: O estoque atual é de ${ProductModel.formatQuantity(widget.product.quantity)} $u. Você não pode retirar ${ProductModel.formatQuantity(qty)} $u.';
       });
       return;
     }
@@ -54,6 +65,7 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
 
     Navigator.of(context).pop();
 
+    final formattedQty = ProductModel.formatQuantity(qty);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         backgroundColor: AppColors.primaryDark,
@@ -64,7 +76,7 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '$qty ${widget.product.unitSymbol} de "${widget.product.name}" adicionado ao carrinho.',
+                '$formattedQty ${widget.product.unitSymbol} de "${widget.product.name}" adicionado ao carrinho.',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
@@ -141,7 +153,7 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
                     style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary),
                   ),
                   Text(
-                    '${widget.product.quantity} ${widget.product.unitSymbol}',
+                    '${ProductModel.formatQuantity(widget.product.quantity)} ${widget.product.unitSymbol}',
                     style: GoogleFonts.inter(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
@@ -243,8 +255,14 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
             const SizedBox(height: 6),
             TextField(
               controller: _qtyController,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              keyboardType: TextInputType.numberWithOptions(
+                decimal: widget.product.allowsDecimals,
+              ),
+              inputFormatters: [
+                widget.product.allowsDecimals
+                    ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
+                    : FilteringTextInputFormatter.digitsOnly,
+              ],
               autofocus: true,
               style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold),
               decoration: InputDecoration(
@@ -252,6 +270,7 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
                   _isWithdrawal ? Icons.remove_circle_outline : Icons.add_circle_outline,
                   color: _isWithdrawal ? AppColors.stockZero : AppColors.stockNormal,
                 ),
+                hintText: widget.product.allowsDecimals ? 'Ex: 1,5' : '10',
                 suffixText: widget.product.unitSymbol,
               ),
             ),
@@ -259,14 +278,18 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
             const SizedBox(height: 10),
             Wrap(
               spacing: 6,
-              children: [5, 10, 20, 50, 100].map((numVal) {
+              children: (widget.product.allowsDecimals
+                      ? <num>[0.5, 1, 2, 5, 10]
+                      : <num>[5, 10, 20, 50, 100])
+                  .map((numVal) {
+                final labelVal = ProductModel.formatQuantity(numVal);
                 return OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     minimumSize: const Size(0, 28),
                   ),
-                  onPressed: () => _qtyController.text = numVal.toString(),
-                  child: Text('$numVal ${widget.product.unitSymbol}', style: const TextStyle(fontSize: 11)),
+                  onPressed: () => _qtyController.text = labelVal,
+                  child: Text('$labelVal ${widget.product.unitSymbol}', style: const TextStyle(fontSize: 11)),
                 );
               }).toList(),
             ),

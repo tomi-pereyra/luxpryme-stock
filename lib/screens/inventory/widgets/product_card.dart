@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../data/models/master_category_model.dart';
 import '../../../data/models/product_model.dart';
@@ -41,7 +40,7 @@ class ProductCard extends StatelessWidget {
   }
 
   /// Ajuste rápido unitário instantâneo (+1 e -1 direto, sem pedir PIN)
-  Future<void> _quickChangeStock(BuildContext context, int delta) async {
+  Future<void> _quickChangeStock(BuildContext context, num delta) async {
     ProductModel targetProduct = product;
     if (product.hasSeparateSectorStocks) {
       final picked = await DuplicateStockDialog.pickSectorStock(
@@ -66,19 +65,25 @@ class ProductCard extends StatelessWidget {
       return;
     }
 
+    final num effectiveDelta =
+        (delta < 0 && targetProduct.quantity + delta < 0)
+            ? -targetProduct.quantity
+            : delta;
+
     try {
       await InventoryService.instance.quickAdjustUnit(
         product: targetProduct,
-        delta: delta,
+        delta: effectiveDelta,
       );
       if (context.mounted) {
+        final formattedDelta = ProductModel.formatQuantity(effectiveDelta.abs());
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: delta > 0 ? AppColors.stockNormal : AppColors.primary,
+            backgroundColor: effectiveDelta > 0 ? AppColors.stockNormal : AppColors.primary,
             content: Text(
-              delta > 0
-                  ? '+1 ${targetProduct.unitSymbol} registrado no histórico!'
-                  : '-1 ${targetProduct.unitSymbol} registrado no histórico!',
+              effectiveDelta > 0
+                  ? '+$formattedDelta ${targetProduct.unitSymbol} registrado no histórico!'
+                  : '-$formattedDelta ${targetProduct.unitSymbol} registrado no histórico!',
               style: GoogleFonts.inter(fontWeight: FontWeight.w600),
             ),
             duration: const Duration(milliseconds: 1200),
@@ -463,7 +468,7 @@ class ProductCard extends StatelessWidget {
                       border: Border.all(color: secModel.color.withValues(alpha: 0.35)),
                     ),
                     child: Text(
-                      '$secLabel: ${NumberFormat('#,###', 'pt_BR').format(stock.quantity)} ${stock.unitSymbol}',
+                      '$secLabel: ${ProductModel.formatQuantity(stock.quantity, useThousandSeparator: true)} ${stock.unitSymbol}',
                       style: GoogleFonts.inter(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w700,
@@ -507,7 +512,7 @@ class ProductCard extends StatelessWidget {
                       textBaseline: TextBaseline.alphabetic,
                       children: [
                         Text(
-                          NumberFormat('#,###', 'pt_BR').format(product.quantity),
+                          ProductModel.formatQuantity(product.quantity, useThousandSeparator: true),
                           style: GoogleFonts.inter(
                             fontSize: 20,
                             fontWeight: FontWeight.w800,
@@ -526,7 +531,7 @@ class ProductCard extends StatelessWidget {
                         if (product.minQuantity > 0) ...[
                           const SizedBox(width: 6),
                           Text(
-                            '(Mín: ${product.minQuantity} ${product.unitSymbol})',
+                            '(Mín: ${ProductModel.formatQuantity(product.minQuantity)} ${product.unitSymbol})',
                             style: GoogleFonts.inter(
                               fontSize: 11,
                               color: AppColors.textMuted,

@@ -1282,11 +1282,17 @@ class InventoryService {
           switch (type) {
             case 'quick_adjust':
               final productId = action['product_id']?.toString();
-              final newQty = action['new_quantity'] as int?;
+              final newQty = (action['new_quantity'] as num?)?.toDouble();
+              final mCats = (action['master_categories'] as List?)
+                  ?.map((e) => e.toString())
+                  .toList();
               if (productId != null && newQty != null) {
                 await _client!
                     .from(AppConstants.tableProducts)
-                    .update({'quantity': newQty})
+                    .update({
+                      'quantity': newQty.round(),
+                      'master_categories': ?mCats,
+                    })
                     .eq('id', productId);
               }
               if (action['movement'] != null) {
@@ -1300,11 +1306,17 @@ class InventoryService {
               for (final it in items) {
                 final itMap = Map<String, dynamic>.from(it);
                 final pId = itMap['product_id']?.toString();
-                final nQty = itMap['new_quantity'] as int?;
+                final nQty = (itMap['new_quantity'] as num?)?.toDouble();
+                final mCats = (itMap['master_categories'] as List?)
+                    ?.map((e) => e.toString())
+                    .toList();
                 if (pId != null && nQty != null) {
                   await _client!
                       .from(AppConstants.tableProducts)
-                      .update({'quantity': nQty})
+                      .update({
+                        'quantity': nQty.round(),
+                        'master_categories': ?mCats,
+                      })
                       .eq('id', pId);
                 }
               }
@@ -1365,11 +1377,17 @@ class InventoryService {
 
             case 'resolve_conflict':
               final pId = action['product_id']?.toString();
-              final qty = action['quantity'] as int?;
+              final qty = (action['quantity'] as num?)?.toDouble();
+              final mCats = (action['master_categories'] as List?)
+                  ?.map((e) => e.toString())
+                  .toList();
               if (pId != null && qty != null && ProductModel.uuidRegex.hasMatch(pId)) {
                 await _client!
                     .from(AppConstants.tableProducts)
-                    .update({'quantity': qty})
+                    .update({
+                      'quantity': qty.round(),
+                      'master_categories': ?mCats,
+                    })
                     .eq('id', pId);
               }
               if (action['movement'] != null) {
@@ -1659,7 +1677,7 @@ class InventoryService {
   Future<void> resolveConflictSetStock({
     required String conflictId,
     required String productId,
-    required int newQuantity,
+    required num newQuantity,
     required String masterPin,
     String? note,
   }) async {
@@ -1674,22 +1692,31 @@ class InventoryService {
       throw Exception('A nova quantidade informada não pode ser negativa.');
     }
 
+    final double cleanNewQty = ((newQuantity.toDouble()) * 1000).roundToDouble() / 1000;
     final pIdx = _allProducts.indexWhere((p) => p.id == productId);
     ProductModel? product;
-    int oldQty = 0;
+    ProductModel? updatedProduct;
+    double oldQty = 0;
     if (pIdx != -1) {
       product = _allProducts[pIdx];
       oldQty = product.quantity;
-      _allProducts[pIdx] = product.copyWith(
-        quantity: newQuantity,
+      updatedProduct = product.copyWith(
+        quantity: cleanNewQty,
         updatedAt: DateTime.now(),
       );
+      _allProducts[pIdx] = updatedProduct;
+      final lIdx = _localProducts.indexWhere((p) => p.id == productId);
+      if (lIdx != -1) {
+        _localProducts[lIdx] = updatedProduct;
+      }
       if (!_productsStreamController.isClosed) {
         _productsStreamController.add(List.unmodifiable(_allProducts));
       }
       await LocalCacheService.instance.saveProducts(_allProducts);
     }
 
+    final unitSym = product?.unitSymbol ?? 'un';
+    final formattedNew = ProductModel.formatQuantity(cleanNewQty);
     final movement = StockMovementModel(
       id: 'mov-resolve-${DateTime.now().microsecondsSinceEpoch}',
       productId: productId,
@@ -1698,13 +1725,13 @@ class InventoryService {
       internalCode: product?.internalCode,
       manufacturerCode: product?.manufacturerCode,
       categoryNames: product?.categoryNames ?? [],
-      delta: newQuantity - oldQty,
+      delta: ((cleanNewQty - oldQty) * 1000).roundToDouble() / 1000,
       previousQuantity: oldQty,
-      newQuantity: newQuantity,
+      newQuantity: cleanNewQty,
       type: 'CONFLICT_RESOLUTION_SET',
       operatorName: operator.name,
       pinUsed: '****',
-      notes: note ?? 'Resolução de Conflito: Saldo real ajustado para $newQuantity un.',
+      notes: note ?? 'Resolução de Conflito: Saldo real ajustado para $formattedNew $unitSym.',
       createdAt: DateTime.now(),
     );
 
@@ -1717,26 +1744,34 @@ class InventoryService {
     }
 
     if (!_isLocalMode && _client != null) {
-      unawaited(_backgroundSyncResolveConflict(productId, newQuantity, movement));
+      final serializedMCats = updatedProduct != null
+          ? List<String>.from(updatedProduct.toMap(forSupabase: true)['master_categories'] as List)
+          : null;
+      unawaited(_backgroundSyncResolveConflict(productId, cleanNewQty, serializedMCats, movement));
     }
   }
 
   Future<void> _backgroundSyncResolveConflict(
     String productId,
-    int newQuantity,
+    double newQuantity,
+    List<String>? serializedMasterCategories,
     StockMovementModel movement,
   ) async {
     if (_client == null || _isLocalMode) return;
     try {
       await _client!
           .from(AppConstants.tableProducts)
-          .update({'quantity': newQuantity})
+          .update({
+            'quantity': newQuantity.round(),
+            'master_categories': ?serializedMasterCategories,
+          })
           .eq('id', productId);
     } catch (e) {
       await LocalCacheService.instance.queueSyncAction({
         'action_type': 'resolve_conflict',
         'product_id': productId,
         'quantity': newQuantity,
+        'master_categories': ?serializedMasterCategories,
         'movement': movement.toMap(),
       });
     }
@@ -1745,15 +1780,16 @@ class InventoryService {
   Future<void> resolveConflictRevertDeficit({
     required String conflictId,
     required String productId,
-    required int deficitAmount,
+    required num deficitAmount,
     required String masterPin,
   }) async {
+    final formattedDeficit = ProductModel.formatQuantity(deficitAmount);
     return resolveConflictSetStock(
       conflictId: conflictId,
       productId: productId,
       newQuantity: 0,
       masterPin: masterPin,
-      note: 'Resolução de Conflito: Estorno do déficit de $deficitAmount un (saldo redefinido para 0 un).',
+      note: 'Resolução de Conflito: Estorno do déficit de $formattedDeficit un (saldo redefinido para 0 un).',
     );
   }
 
@@ -2372,9 +2408,9 @@ class InventoryService {
   // AJUSTE UNITÁRIO (+1 E -1) - DIRETO E RÁPIDO COM REGISTRO NO HISTÓRICO
   // ---------------------------------------------------------------------------
 
-  Future<int> quickAdjustUnit({
+  Future<double> quickAdjustUnit({
     required ProductModel product,
-    required int delta, // +1 ou -1
+    required num delta, // +1 ou -1 (ou valor decimal)
     String? pin,
   }) async {
     String operatorName = 'Ajuste Direto (+/-)';
@@ -2390,10 +2426,11 @@ class InventoryService {
       operatorName = operatorPin.name;
     }
 
-    final int newQuantity = product.quantity + delta;
+    final double cleanDelta = ((delta.toDouble()) * 1000).roundToDouble() / 1000;
+    final double newQuantity = ((product.quantity + cleanDelta) * 1000).roundToDouble() / 1000;
     if (newQuantity < 0) {
       throw Exception(
-        'Estoque indisponível: O item "${product.name}" já está com 0 unidades.',
+        'Estoque indisponível: O item "${product.name}" já está com 0 ${product.unitSymbol}.',
       );
     }
 
@@ -2405,29 +2442,32 @@ class InventoryService {
       internalCode: product.internalCode,
       manufacturerCode: product.manufacturerCode,
       categoryNames: product.categoryNames ?? [],
-      delta: delta,
+      delta: cleanDelta,
       previousQuantity: product.quantity,
       newQuantity: newQuantity,
-      type: delta > 0 ? 'UNIT_ADD' : 'UNIT_REMOVE',
+      type: cleanDelta > 0 ? 'UNIT_ADD' : 'UNIT_REMOVE',
       operatorName: operatorName,
       pinUsed: pin != null && pin.isNotEmpty ? '****' : null,
       createdAt: DateTime.now(),
     );
 
     // 1. Sempre atualiza em memória imediatamente
+    ProductModel? updatedProduct;
     final localIdx = _localProducts.indexWhere((p) => p.id == product.id);
     if (localIdx != -1) {
-      _localProducts[localIdx] = _localProducts[localIdx].copyWith(
+      updatedProduct = _localProducts[localIdx].copyWith(
         quantity: newQuantity,
         updatedAt: DateTime.now(),
       );
+      _localProducts[localIdx] = updatedProduct;
     }
     final allIdx = _allProducts.indexWhere((p) => p.id == product.id);
     if (allIdx != -1) {
-      _allProducts[allIdx] = _allProducts[allIdx].copyWith(
+      updatedProduct = _allProducts[allIdx].copyWith(
         quantity: newQuantity,
         updatedAt: DateTime.now(),
       );
+      _allProducts[allIdx] = updatedProduct;
     }
 
     await _recordMovement(movement);
@@ -2442,22 +2482,30 @@ class InventoryService {
       return newQuantity;
     }
 
+    final serializedMCats = updatedProduct != null
+        ? List<String>.from(updatedProduct.toMap(forSupabase: true)['master_categories'] as List)
+        : null;
+
     // Supabase em segundo plano
-    unawaited(_backgroundSyncQuickAdjust(product.id, newQuantity, movement));
+    unawaited(_backgroundSyncQuickAdjust(product.id, newQuantity, serializedMCats, movement));
 
     return newQuantity;
   }
 
   Future<void> _backgroundSyncQuickAdjust(
     String productId,
-    int newQuantity,
+    double newQuantity,
+    List<String>? serializedMasterCategories,
     StockMovementModel movement,
   ) async {
     if (_client == null || _isLocalMode) return;
     try {
       await _client!
           .from(AppConstants.tableProducts)
-          .update({'quantity': newQuantity})
+          .update({
+            'quantity': newQuantity.round(),
+            'master_categories': ?serializedMasterCategories,
+          })
           .eq('id', productId);
     } catch (e) {
       debugPrint('Aviso: falha de rede no ajuste unitário em segundo plano, enfileirando ação offline: $e');
@@ -2465,16 +2513,17 @@ class InventoryService {
         'action_type': 'quick_adjust',
         'product_id': productId,
         'new_quantity': newQuantity,
+        'master_categories': ?serializedMasterCategories,
         'movement': movement.toMap(),
       });
     }
   }
 
   /// Método de ajuste direto com registro no histórico e validação de PIN
-  Future<int> adjustStock({
+  Future<double> adjustStock({
     required String productId,
-    required int currentQuantity,
-    required int delta,
+    required num currentQuantity,
+    required num delta,
     required String pin,
   }) async {
     final operatorPin = await validatePin(pin);
@@ -2482,7 +2531,8 @@ class InventoryService {
       throw Exception('PIN de 4 dígitos incorreto ou não autorizado.');
     }
 
-    final int newQuantity = currentQuantity + delta;
+    final double newQuantity =
+        ((currentQuantity.toDouble() + delta.toDouble()) * 1000).roundToDouble() / 1000;
     if (newQuantity < 0) {
       throw Exception('Estoque não pode ficar negativo.');
     }
@@ -2571,13 +2621,14 @@ class InventoryService {
     final List<StockMovementModel> movements = [];
 
     for (var item in cartItems) {
-      final currentStock = item.product.quantity;
-      final delta = item.delta;
-      final newStock = currentStock + delta;
+      final double currentStock = item.product.quantity;
+      final double delta = item.delta;
+      final double newStock = ((currentStock + delta) * 1000).roundToDouble() / 1000;
 
       if (newStock < 0) {
+        final u = item.product.unitSymbol;
         throw Exception(
-          'Saldo insuficiente para "${item.product.name}". Estoque atual: $currentStock un, solicitados: ${item.quantity} un.',
+          'Saldo insuficiente para "${item.product.name}". Estoque atual: ${ProductModel.formatQuantity(currentStock)} $u, solicitados: ${ProductModel.formatQuantity(item.quantity)} $u.',
         );
       }
 
@@ -2599,28 +2650,38 @@ class InventoryService {
         createdAt: now,
       );
 
+      // Atualiza memória local imediatamente
+      ProductModel? updatedProduct;
+      final idx = _localProducts.indexWhere((p) => p.id == item.product.id);
+      if (idx != -1) {
+        updatedProduct = _localProducts[idx].copyWith(
+          quantity: newStock,
+          updatedAt: now,
+        );
+        _localProducts[idx] = updatedProduct;
+      }
+      final allIdx = _allProducts.indexWhere((p) => p.id == item.product.id);
+      if (allIdx != -1) {
+        updatedProduct = _allProducts[allIdx].copyWith(
+          quantity: newStock,
+          updatedAt: now,
+        );
+        _allProducts[allIdx] = updatedProduct;
+      }
+
+      final serializedMCats = updatedProduct != null
+          ? List<String>.from(updatedProduct.toMap(forSupabase: true)['master_categories'] as List)
+          : List<String>.from(
+              item.product.copyWith(quantity: newStock).toMap(forSupabase: true)['master_categories'] as List,
+            );
+
       movements.add(movement);
       syncItems.add({
         'product_id': item.product.id,
         'new_quantity': newStock,
+        'master_categories': serializedMCats,
         'movement': movement.toMap(),
       });
-
-      // Atualiza memória local imediatamente
-      final idx = _localProducts.indexWhere((p) => p.id == item.product.id);
-      if (idx != -1) {
-        _localProducts[idx] = _localProducts[idx].copyWith(
-          quantity: newStock,
-          updatedAt: now,
-        );
-      }
-      final allIdx = _allProducts.indexWhere((p) => p.id == item.product.id);
-      if (allIdx != -1) {
-        _allProducts[allIdx] = _allProducts[allIdx].copyWith(
-          quantity: newStock,
-          updatedAt: now,
-        );
-      }
 
       await _recordMovement(movement);
     }
@@ -2643,12 +2704,18 @@ class InventoryService {
     if (_client == null || _isLocalMode) return;
     for (final it in syncItems) {
       final productId = it['product_id']?.toString();
-      final newQuantity = it['new_quantity'] as int?;
+      final newQuantity = (it['new_quantity'] as num?)?.toDouble();
+      final mCats = (it['master_categories'] as List?)
+          ?.map((e) => e.toString())
+          .toList();
       if (productId != null && newQuantity != null) {
         try {
           await _client!
               .from(AppConstants.tableProducts)
-              .update({'quantity': newQuantity})
+              .update({
+                'quantity': newQuantity.round(),
+                'master_categories': ?mCats,
+              })
               .eq('id', productId);
         } catch (e) {
           debugPrint('Aviso: falha ao sincronizar item do carrinho em segundo plano ($e), enfileirando offline.');
@@ -2656,6 +2723,7 @@ class InventoryService {
             'action_type': 'quick_adjust',
             'product_id': productId,
             'new_quantity': newQuantity,
+            'master_categories': ?mCats,
             if (it['movement'] != null) 'movement': it['movement'],
           });
         }
@@ -2904,7 +2972,7 @@ class InventoryService {
   Future<ProductModel> duplicateProductStockToSector({
     required ProductModel sourceProduct,
     required String targetSectorId,
-    required int initialQuantity,
+    required num initialQuantity,
     String? location,
     String? pin,
   }) async {

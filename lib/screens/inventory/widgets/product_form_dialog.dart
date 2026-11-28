@@ -59,9 +59,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _manufacturerCodeController =
         TextEditingController(text: p?.manufacturerCode ?? '');
     _quantityController =
-        TextEditingController(text: (p?.quantity ?? 0).toString());
+        TextEditingController(text: ProductModel.formatQuantity(p?.quantity ?? 0));
     _minQuantityController =
-        TextEditingController(text: (p?.minQuantity ?? 10).toString());
+        TextEditingController(text: ProductModel.formatQuantity(p?.minQuantity ?? 10));
     _locationController = TextEditingController(text: p?.location ?? '');
     _notesController = TextEditingController(text: p?.notes ?? '');
     _selectedUnit = ProductModel.normalizeUnit(p?.unit ?? 'un');
@@ -165,8 +165,15 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   Future<void> _handleSave() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final int qty = int.tryParse(_quantityController.text.trim()) ?? 0;
-    final int minQty = int.tryParse(_minQuantityController.text.trim()) ?? 10;
+    final bool allowsDec = _selectedUnit != 'un';
+    final double? parsedQty = ProductModel.parseQuantity(_quantityController.text);
+    final double? parsedMinQty = ProductModel.parseQuantity(_minQuantityController.text);
+    final double qty = parsedQty != null
+        ? (allowsDec ? parsedQty : parsedQty.roundToDouble())
+        : 0;
+    final double minQty = parsedMinQty != null
+        ? (allowsDec ? parsedMinQty : parsedMinQty.roundToDouble())
+        : 10;
 
     if (qty < 0) {
       setState(() {
@@ -758,7 +765,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
                       // Forma de Contagem / Unidade de Medida
                       Text(
-                        'Como Contar este Produto (Unidade de Medida) *',
+                        'Como Contar este Produto (Unidade de Medida Completa) *',
                         style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 8),
@@ -783,132 +790,34 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                   onTap: () => setState(() => _selectedUnit = 'un'),
                                 ),
                                 _buildUnitCategoryChip(
-                                  label: 'Peso (kg / g)',
+                                  label: 'Quilo (K)',
                                   icon: Icons.scale_outlined,
-                                  isSelected: _selectedUnit == 'kg' || _selectedUnit == 'g',
-                                  onTap: () {
-                                    setState(() {
-                                      if (_selectedUnit != 'kg' && _selectedUnit != 'g') {
-                                        _selectedUnit = 'kg';
-                                      }
-                                    });
-                                  },
+                                  isSelected: _selectedUnit == 'K',
+                                  onTap: () => setState(() => _selectedUnit = 'K'),
                                 ),
                                 _buildUnitCategoryChip(
-                                  label: 'Metro (m / cm)',
+                                  label: 'Metro (M)',
                                   icon: Icons.straighten_outlined,
-                                  isSelected: _selectedUnit == 'm' || _selectedUnit == 'cm',
-                                  onTap: () {
-                                    setState(() {
-                                      if (_selectedUnit != 'm' && _selectedUnit != 'cm') {
-                                        _selectedUnit = 'm';
-                                      }
-                                    });
-                                  },
+                                  isSelected: _selectedUnit == 'M',
+                                  onTap: () => setState(() => _selectedUnit = 'M'),
                                 ),
                                 _buildUnitCategoryChip(
-                                  label: 'Volume (L / mL)',
+                                  label: 'Litro (L)',
                                   icon: Icons.water_drop_outlined,
-                                  isSelected: _selectedUnit == 'L' || _selectedUnit == 'mL',
-                                  onTap: () {
-                                    setState(() {
-                                      if (_selectedUnit != 'L' && _selectedUnit != 'mL') {
-                                        _selectedUnit = 'L';
-                                      }
-                                    });
-                                  },
+                                  isSelected: _selectedUnit == 'L',
+                                  onTap: () => setState(() => _selectedUnit = 'L'),
                                 ),
                               ],
                             ),
-                            if (_selectedUnit == 'kg' || _selectedUnit == 'g') ...[
-                              const SizedBox(height: 10),
-                              const Divider(height: 1),
+                            if (_selectedUnit != 'un') ...[
                               const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    'Unidade de Peso:',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
-                                  ChoiceChip(
-                                    label: const Text('Quilogramas (kg)'),
-                                    selected: _selectedUnit == 'kg',
-                                    selectedColor: AppColors.primaryContainer,
-                                    onSelected: (_) => setState(() => _selectedUnit = 'kg'),
-                                  ),
-                                  ChoiceChip(
-                                    label: const Text('Gramas (g)'),
-                                    selected: _selectedUnit == 'g',
-                                    selectedColor: AppColors.primaryContainer,
-                                    onSelected: (_) => setState(() => _selectedUnit = 'g'),
-                                  ),
-                                ],
-                              ),
-                            ] else if (_selectedUnit == 'm' || _selectedUnit == 'cm') ...[
-                              const SizedBox(height: 10),
-                              const Divider(height: 1),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    'Unidade de Comprimento:',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
-                                  ChoiceChip(
-                                    label: const Text('Metros (m)'),
-                                    selected: _selectedUnit == 'm',
-                                    selectedColor: AppColors.primaryContainer,
-                                    onSelected: (_) => setState(() => _selectedUnit = 'm'),
-                                  ),
-                                  ChoiceChip(
-                                    label: const Text('Centímetros (cm)'),
-                                    selected: _selectedUnit == 'cm',
-                                    selectedColor: AppColors.primaryContainer,
-                                    onSelected: (_) => setState(() => _selectedUnit = 'cm'),
-                                  ),
-                                ],
-                              ),
-                            ] else if (_selectedUnit == 'L' || _selectedUnit == 'mL') ...[
-                              const SizedBox(height: 10),
-                              const Divider(height: 1),
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    'Unidade de Volume:',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
-                                  ChoiceChip(
-                                    label: const Text('Litros (L)'),
-                                    selected: _selectedUnit == 'L',
-                                    selectedColor: AppColors.primaryContainer,
-                                    onSelected: (_) => setState(() => _selectedUnit = 'L'),
-                                  ),
-                                  ChoiceChip(
-                                    label: const Text('Mililitros (mL)'),
-                                    selected: _selectedUnit == 'mL',
-                                    selectedColor: AppColors.primaryContainer,
-                                    onSelected: (_) => setState(() => _selectedUnit = 'mL'),
-                                  ),
-                                ],
+                              Text(
+                                'Medida completa ($_selectedUnit): você pode informar números com decimais (ex: 1,5 $_selectedUnit ou 0,25 $_selectedUnit).',
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: AppColors.primaryDark,
+                                ),
                               ),
                             ],
                           ],
@@ -933,17 +842,23 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                 const SizedBox(height: 6),
                                 TextFormField(
                                   controller: _quantityController,
-                                  keyboardType: TextInputType.number,
-                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                  keyboardType: TextInputType.numberWithOptions(
+                                    decimal: _selectedUnit != 'un',
+                                  ),
+                                  inputFormatters: [
+                                    _selectedUnit == 'un'
+                                        ? FilteringTextInputFormatter.digitsOnly
+                                        : FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                                  ],
                                   decoration: InputDecoration(
-                                    hintText: '0',
+                                    hintText: _selectedUnit == 'un' ? '0' : 'Ex: 1,5',
                                     suffixText: _selectedUnit,
                                   ),
                                   validator: (val) {
                                     if (val == null || val.trim().isEmpty) {
                                       return 'Informe a quantidade';
                                     }
-                                    final n = int.tryParse(val.trim());
+                                    final n = ProductModel.parseQuantity(val);
                                     if (n == null || n < 0) {
                                       return 'Valor inválido';
                                     }
@@ -966,10 +881,16 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                 const SizedBox(height: 6),
                                 TextFormField(
                                   controller: _minQuantityController,
-                                  keyboardType: TextInputType.number,
-                                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                                  keyboardType: TextInputType.numberWithOptions(
+                                    decimal: _selectedUnit != 'un',
+                                  ),
+                                  inputFormatters: [
+                                    _selectedUnit == 'un'
+                                        ? FilteringTextInputFormatter.digitsOnly
+                                        : FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                                  ],
                                   decoration: InputDecoration(
-                                    hintText: '10',
+                                    hintText: _selectedUnit == 'un' ? '10' : 'Ex: 2,5',
                                     suffixText: _selectedUnit,
                                   ),
                                 ),

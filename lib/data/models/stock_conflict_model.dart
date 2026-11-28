@@ -4,8 +4,8 @@ class StockConflictModel {
   final String productName;
   final String? productCode;
   final String? internalCode;
-  final int currentQuantity; // Saldo que resultou negativo (ex: -3)
-  final int deficitAmount; // Quantidade necessária para zerar (ex: 3)
+  final double currentQuantity; // Saldo que resultou negativo (ex: -3 ou -1.5)
+  final double deficitAmount; // Quantidade necessária para zerar (ex: 3 ou 1.5)
   final String reason;
   final DateTime detectedAt;
 
@@ -15,11 +15,12 @@ class StockConflictModel {
     required this.productName,
     this.productCode,
     this.internalCode,
-    required this.currentQuantity,
-    required this.deficitAmount,
+    required num currentQuantity,
+    required num deficitAmount,
     required this.reason,
     required this.detectedAt,
-  });
+  })  : currentQuantity = currentQuantity is double ? currentQuantity : currentQuantity * 1.0,
+        deficitAmount = deficitAmount is double ? deficitAmount : deficitAmount * 1.0;
 
   factory StockConflictModel.fromMap(Map<String, dynamic> map) {
     return StockConflictModel(
@@ -28,8 +29,8 @@ class StockConflictModel {
       productName: map['product_name']?.toString() ?? '',
       productCode: map['product_code']?.toString(),
       internalCode: map['internal_code']?.toString(),
-      currentQuantity: (map['current_quantity'] as num?)?.toInt() ?? 0,
-      deficitAmount: (map['deficit_amount'] as num?)?.toInt() ?? 0,
+      currentQuantity: (map['current_quantity'] as num?)?.toDouble() ?? 0.0,
+      deficitAmount: (map['deficit_amount'] as num?)?.toDouble() ?? 0.0,
       reason: map['reason']?.toString() ?? 'Saldo negativo detectado após sincronização',
       detectedAt: map['detected_at'] != null
           ? DateTime.tryParse(map['detected_at'].toString()) ?? DateTime.now()

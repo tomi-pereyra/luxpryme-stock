@@ -8,6 +8,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_constants.dart';
 import '../../data/models/category_model.dart';
+import '../../data/models/product_model.dart';
 import '../../data/models/stock_movement_model.dart';
 import '../../data/services/inventory_service.dart';
 import '../inventory/widgets/sector_report_dialog.dart';
@@ -72,9 +73,9 @@ class GroupedUnitMovementEntry extends HistoryItemEntry {
     required this.movements,
   });
 
-  int get totalNetDelta => movements.fold(0, (sum, m) => sum + m.delta);
-  int get totalAdditions => movements.where((m) => m.delta > 0).fold(0, (sum, m) => sum + m.delta);
-  int get totalRemovals => movements.where((m) => m.delta < 0).fold(0, (sum, m) => sum + m.delta.abs());
+  double get totalNetDelta => movements.fold<double>(0, (sum, m) => sum + m.delta);
+  double get totalAdditions => movements.where((m) => m.delta > 0).fold<double>(0, (sum, m) => sum + m.delta);
+  double get totalRemovals => movements.where((m) => m.delta < 0).fold<double>(0, (sum, m) => sum + m.delta.abs());
 }
 
 class HistoryScreen extends StatefulWidget {
@@ -337,9 +338,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _exportMovementsPdf(
     List<StockMovementModel> filteredList, {
-    required int totalEntries,
-    required int totalExits,
-    required int balance,
+    required num totalEntries,
+    required num totalExits,
+    required num balance,
   }) async {
     try {
       final doc = pw.Document();
@@ -353,7 +354,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         final dt = DateFormat('dd/MM/yy HH:mm').format(m.createdAt);
         final isCart = m.type.toUpperCase().startsWith('CART_');
         final origin = isCart ? 'Carrinho' : 'Ajuste Direto';
-        final qtyStr = '${m.delta >= 0 ? "+" : ""}${m.delta}';
+        final qtyStr = '${m.delta >= 0 ? "+" : ""}${ProductModel.formatQuantity(m.delta)}';
         return [
           dt,
           _sanitizePdfText((m.internalCode ?? '-').trim().isEmpty ? '-' : m.internalCode!.trim()),
@@ -393,7 +394,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               pw.SizedBox(height: 2),
               pw.Text(
                 _sanitizePdfText(
-                  'Periodo: $periodLabel | Operador: ${_selectedOperator ?? "Todos"} | Registros: ${filteredList.length} | Entradas: +$totalEntries un | Saidas: -$totalExits un | Saldo: ${balance >= 0 ? "+" : ""}$balance un',
+                  'Periodo: $periodLabel | Operador: ${_selectedOperator ?? "Todos"} | Registros: ${filteredList.length} | Entradas: +${ProductModel.formatQuantity(totalEntries)} | Saidas: -${ProductModel.formatQuantity(totalExits)} | Saldo: ${balance >= 0 ? "+" : ""}${ProductModel.formatQuantity(balance)}',
                 ),
                 style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey800),
               ),
@@ -466,18 +467,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   void _showReportDialog(List<StockMovementModel> filteredList) {
-    int totalEntries = 0;
-    int totalExits = 0;
+    double totalEntries = 0;
+    double totalExits = 0;
 
     for (var m in filteredList) {
       if (m.delta > 0) {
-        totalEntries += m.delta;
+        totalEntries = ((totalEntries + m.delta) * 1000).roundToDouble() / 1000;
       } else {
-        totalExits += m.delta.abs();
+        totalExits = ((totalExits + m.delta.abs()) * 1000).roundToDouble() / 1000;
       }
     }
 
-    final balance = totalEntries - totalExits;
+    final double balance = ((totalEntries - totalExits) * 1000).roundToDouble() / 1000;
 
     showDialog(
       context: context,
@@ -539,7 +540,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                       fontWeight: FontWeight.w600,
                                       color: AppColors.stockNormal)),
                               const SizedBox(height: 2),
-                              Text('+$totalEntries un',
+                              Text('+${ProductModel.formatQuantity(totalEntries)}',
                                   style: GoogleFonts.inter(
                                       fontSize: 18,
                                       fontWeight: FontWeight.w800,
@@ -564,7 +565,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                       fontWeight: FontWeight.w600,
                                       color: AppColors.stockZero)),
                               const SizedBox(height: 2),
-                              Text('-$totalExits un',
+                              Text('-${ProductModel.formatQuantity(totalExits)}',
                                   style: GoogleFonts.inter(
                                       fontSize: 18,
                                       fontWeight: FontWeight.w800,
@@ -589,7 +590,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         Text('Saldo Líquido no Período:',
                             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
                         Text(
-                          '${balance >= 0 ? "+" : ""}$balance un',
+                          '${balance >= 0 ? "+" : ""}${ProductModel.formatQuantity(balance)}',
                           style: GoogleFonts.inter(
                             fontSize: 15,
                             fontWeight: FontWeight.w800,
@@ -1275,7 +1276,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                         children: [
                           if (group.totalAdditions > 0)
                             Text(
-                              '+${group.totalAdditions}',
+                              '+${ProductModel.formatQuantity(group.totalAdditions)}',
                               style: GoogleFonts.inter(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
@@ -1286,7 +1287,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             const Text(' / ', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
                           if (group.totalRemovals > 0)
                             Text(
-                              '-${group.totalRemovals}',
+                              '-${ProductModel.formatQuantity(group.totalRemovals)}',
                               style: GoogleFonts.inter(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
@@ -1392,7 +1393,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Text(
-                              '${isSubEntry ? "+" : ""}${subM.delta} un',
+                              '${isSubEntry ? "+" : ""}${ProductModel.formatQuantity(subM.delta)}',
                               style: GoogleFonts.inter(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
@@ -1400,7 +1401,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               ),
                             ),
                             Text(
-                              'Saldo: ${subM.newQuantity} un',
+                              'Saldo: ${ProductModel.formatQuantity(subM.newQuantity)}',
                               style: GoogleFonts.inter(fontSize: 10, color: AppColors.textSecondary),
                             ),
                           ],
@@ -1547,7 +1548,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                '${isEntry ? "+" : ""}${m.delta} un',
+                '${isEntry ? "+" : ""}${ProductModel.formatQuantity(m.delta)}',
                 style: GoogleFonts.inter(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
@@ -1555,7 +1556,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
               Text(
-                'Saldo: ${m.newQuantity} un',
+                'Saldo: ${ProductModel.formatQuantity(m.newQuantity)}',
                 style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSecondary),
               ),
             ],

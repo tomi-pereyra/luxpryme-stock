@@ -9,9 +9,9 @@ class ProductModel {
   final List<String> categoryIds;  // Suporte a múltiplas categorias
   final List<String>? categoryNames; // Nomes resolvidos das categorias
   final List<String> subcategories; // Múltiplas sub-categorias do item
-  final int quantity;
-  final int minQuantity;
-  final String unit;               // Unidade de contagem: 'un', 'kg', 'g', 'm', 'cm', 'L', 'mL'
+  final double quantity;
+  final double minQuantity;
+  final String unit;               // Unidade de contagem: 'un', 'K', 'M', 'L'
   final String? location;
   final String? notes;
   final bool isArchived;
@@ -22,8 +22,10 @@ class ProductModel {
   static const String archivedTag = '__archived__';
   static const String unitTagPrefix = '__unit:';
   static const String unitTagSuffix = '__';
+  static const String qtyTagPrefix = '__qty:';
+  static const String minQtyTagPrefix = '__minqty:';
 
-  static const List<String> supportedUnits = ['un', 'kg', 'g', 'm', 'cm', 'L', 'mL'];
+  static const List<String> supportedUnits = ['un', 'K', 'M', 'L'];
 
   static String normalizeUnit(String? raw) {
     final clean = (raw ?? '').trim().toLowerCase();
@@ -33,33 +35,68 @@ class ProductModel {
       case 'unid':
       case 'unidade':
         return 'un';
+      case 'k':
       case 'kg':
-      case 'quilo':
-      case 'quilograma':
-      case 'peso':
-        return 'kg';
       case 'g':
       case 'gr':
+      case 'quilo':
+      case 'kilo':
+      case 'quilograma':
       case 'grama':
-        return 'g';
+      case 'peso':
+        return 'K';
       case 'm':
       case 'mt':
-      case 'metro':
-        return 'm';
       case 'cm':
+      case 'metro':
       case 'centimetro':
-        return 'cm';
+        return 'M';
       case 'l':
       case 'lt':
+      case 'ml':
       case 'litro':
+      case 'mililitro':
       case 'volume':
         return 'L';
-      case 'ml':
-      case 'mililitro':
-        return 'mL';
       default:
         return 'un';
     }
+  }
+
+  /// Faz o parse de uma string numérica aceitando vírgula ou ponto como separador decimal
+  static double? parseQuantity(String? raw) {
+    if (raw == null) return null;
+    var cleaned = raw.trim();
+    if (cleaned.isEmpty) return null;
+    if (cleaned.contains(',') && cleaned.contains('.')) {
+      cleaned = cleaned.replaceAll('.', '').replaceAll(',', '.');
+    } else {
+      cleaned = cleaned.replaceAll(',', '.');
+    }
+    final val = double.tryParse(cleaned);
+    if (val == null) return null;
+    return (val * 1000).roundToDouble() / 1000;
+  }
+
+  /// Formata quantidade numérica para exibição (sem casas decimais quando inteiro, ou com vírgula quando decimal)
+  static String formatQuantity(num value, {bool useThousandSeparator = false}) {
+    final rounded = (value.toDouble() * 1000).roundToDouble() / 1000;
+    if (rounded == rounded.roundToDouble()) {
+      final intVal = rounded.round();
+      if (!useThousandSeparator) return '$intVal';
+      final isNeg = intVal < 0;
+      final digits = intVal.abs().toString();
+      final buf = StringBuffer();
+      for (int i = 0; i < digits.length; i++) {
+        if (i > 0 && (digits.length - i) % 3 == 0) buf.write('.');
+        buf.write(digits[i]);
+      }
+      return '${isNeg ? "-" : ""}$buf';
+    }
+    var str = rounded.toStringAsFixed(3);
+    str = str.replaceAll(RegExp(r'0+$'), '');
+    str = str.replaceAll(RegExp(r'\.$'), '');
+    return str.replaceAll('.', ',');
   }
 
   const ProductModel({
@@ -74,8 +111,8 @@ class ProductModel {
     this.categoryNames,
     this.subcategories = const [],
     String? subcategory,
-    required this.quantity,
-    this.minQuantity = 10,
+    required num quantity,
+    num minQuantity = 10,
     this.unit = 'un',
     this.location,
     this.notes,
@@ -83,7 +120,11 @@ class ProductModel {
     this.createdAt,
     this.updatedAt,
     this.splitStocks = const [],
-  }) : _legacySubcategory = subcategory;
+  })  : quantity = quantity is double ? quantity : (quantity == 0 ? 0.0 : quantity * 1.0),
+        minQuantity = minQuantity is double ? minQuantity : (minQuantity == 10 ? 10.0 : minQuantity * 1.0),
+        _legacySubcategory = subcategory;
+
+  bool get allowsDecimals => unitSymbol != 'un';
 
   /// Indica se este card representa a consolidação (soma) de múltiplos estoques separados do mesmo produto na aba "Todas"
   bool get hasSeparateSectorStocks => splitStocks.length > 1;
@@ -127,8 +168,8 @@ class ProductModel {
       }
 
       // Soma os estoques separados do mesmo produto
-      int totalQuantity = 0;
-      int maxMinQuantity = 0;
+      double totalQuantity = 0;
+      double maxMinQuantity = 0;
       final List<String> mergedMasterCats = [];
       final List<String> mergedCatIds = [];
       final List<String> mergedCatNames = [];
@@ -188,14 +229,11 @@ class ProductModel {
 
   String get unitCategory {
     switch (unitSymbol) {
-      case 'kg':
-      case 'g':
+      case 'K':
         return 'peso';
-      case 'm':
-      case 'cm':
+      case 'M':
         return 'metro';
       case 'L':
-      case 'mL':
         return 'volume';
       default:
         return 'unidade';
@@ -205,13 +243,13 @@ class ProductModel {
   String get unitCategoryLabel {
     switch (unitCategory) {
       case 'peso':
-        return 'Peso';
+        return 'Quilo (K)';
       case 'metro':
-        return 'Metro';
+        return 'Metro (M)';
       case 'volume':
-        return 'Volume';
+        return 'Litro (L)';
       default:
-        return 'Unidade';
+        return 'Unidade (un)';
     }
   }
 
@@ -471,11 +509,13 @@ class ProductModel {
 
   factory ProductModel.fromMap(Map<String, dynamic> map,
       {List<String>? categoryNames}) {
-    // Categorias Mestres + Flag de Arquivamento + Unidade de Contagem
+    // Categorias Mestres + Flag de Arquivamento + Unidade de Contagem + Quantidade Decimal
     bool parsedArchived = map['is_archived'] == true;
     String parsedUnit = map['unit'] != null
         ? normalizeUnit(map['unit'].toString())
         : 'un';
+    double? tagQty;
+    double? tagMinQty;
     List<String> parsedMasterCats = [];
     if (map['master_categories'] is List) {
       final rawCats = (map['master_categories'] as List)
@@ -494,6 +534,22 @@ class ProductModel {
             lower.length - unitTagSuffix.length,
           );
           parsedUnit = normalizeUnit(extracted);
+        } else if (lower.startsWith(qtyTagPrefix) &&
+            lower.endsWith(unitTagSuffix) &&
+            lower.length > qtyTagPrefix.length + unitTagSuffix.length) {
+          final extracted = lower.substring(
+            qtyTagPrefix.length,
+            lower.length - unitTagSuffix.length,
+          );
+          tagQty = double.tryParse(extracted);
+        } else if (lower.startsWith(minQtyTagPrefix) &&
+            lower.endsWith(unitTagSuffix) &&
+            lower.length > minQtyTagPrefix.length + unitTagSuffix.length) {
+          final extracted = lower.substring(
+            minQtyTagPrefix.length,
+            lower.length - unitTagSuffix.length,
+          );
+          tagMinQty = double.tryParse(extracted);
         } else {
           parsedMasterCats.add(lower);
         }
@@ -553,6 +609,18 @@ class ProductModel {
       }
     }
 
+    final rawMapQty = (map['quantity'] as num?)?.toDouble() ?? 0.0;
+    final rawMapMinQty = (map['min_quantity'] as num?)?.toDouble() ?? 10.0;
+
+    // Se a coluna quantity no Supabase é INTEGER (arredondada) e temos a tag decimal exata em master_categories,
+    // restaura o valor decimal exato se ele corresponder ao inteiro arredondado
+    final resolvedQty = (tagQty != null && (tagQty.roundToDouble() - rawMapQty).abs() <= 1.0)
+        ? tagQty
+        : rawMapQty;
+    final resolvedMinQty = (tagMinQty != null && (tagMinQty.roundToDouble() - rawMapMinQty).abs() <= 1.0)
+        ? tagMinQty
+        : rawMapMinQty;
+
     return ProductModel(
       id: map['id']?.toString() ?? '',
       name: map['name']?.toString() ?? '',
@@ -564,8 +632,8 @@ class ProductModel {
       categoryIds: parsedCategoryIds,
       categoryNames: categoryNames,
       subcategories: parsedSubcategories,
-      quantity: (map['quantity'] as num?)?.toInt() ?? 0,
-      minQuantity: (map['min_quantity'] as num?)?.toInt() ?? 10,
+      quantity: resolvedQty,
+      minQuantity: resolvedMinQty,
       unit: parsedUnit,
       location: map['location']?.toString(),
       notes: cleanNotes,
@@ -594,18 +662,28 @@ class ProductModel {
         : (validCategoryIds.isNotEmpty ? validCategoryIds.first : null);
 
     final cleanSectors = masterCategories
-        .where((c) =>
-            c != archivedTag &&
-            !(c.toLowerCase().startsWith(unitTagPrefix) &&
-                c.toLowerCase().endsWith(unitTagSuffix)))
+        .where((c) {
+          final lower = c.toLowerCase();
+          return lower != archivedTag &&
+              !(lower.startsWith(unitTagPrefix) && lower.endsWith(unitTagSuffix)) &&
+              !(lower.startsWith(qtyTagPrefix) && lower.endsWith(unitTagSuffix)) &&
+              !(lower.startsWith(minQtyTagPrefix) && lower.endsWith(unitTagSuffix));
+        })
         .toList();
     final effectiveSectors = cleanSectors.isEmpty ? <String>['eletronica'] : cleanSectors;
     final normalizedUnit = normalizeUnit(unit);
+    final hasDecimalQty = quantity != quantity.roundToDouble();
+    final hasDecimalMinQty = minQuantity != minQuantity.roundToDouble();
+
     final serializedMasterCats = <String>[
       ...effectiveSectors,
       if (isArchived) archivedTag,
-      if (normalizedUnit != 'un') '$unitTagPrefix${normalizedUnit.toLowerCase()}$unitTagSuffix',
+      if (normalizedUnit != 'un') '$unitTagPrefix$normalizedUnit$unitTagSuffix',
+      if (hasDecimalQty) '$qtyTagPrefix$quantity$unitTagSuffix',
+      if (hasDecimalMinQty) '$minQtyTagPrefix$minQuantity$unitTagSuffix',
     ];
+
+    final isForPostgres = forDatabaseInsert || forSupabase;
 
     final map = <String, dynamic>{
       'name': name,
@@ -616,11 +694,12 @@ class ProductModel {
       'master_categories': serializedMasterCats,
       'subcategories': subcategories,
       if (subcategory != null) 'subcategory': subcategory,
-      'quantity': quantity,
-      'min_quantity': minQuantity,
+      // No PostgreSQL (coluna INTEGER), envia o inteiro arredondado enquanto o decimal exato vai em master_categories
+      'quantity': isForPostgres ? quantity.round() : quantity,
+      'min_quantity': isForPostgres ? minQuantity.round() : minQuantity,
       if (location != null && location!.isNotEmpty) 'location': location,
       if (notes != null && notes!.isNotEmpty) 'notes': notes,
-      if (!forDatabaseInsert && !forSupabase) ...{
+      if (!isForPostgres) ...{
         'is_archived': isArchived,
         'unit': normalizedUnit,
       },
@@ -660,8 +739,8 @@ class ProductModel {
     List<String>? categoryNames,
     List<String>? subcategories,
     String? subcategory,
-    int? quantity,
-    int? minQuantity,
+    num? quantity,
+    num? minQuantity,
     String? unit,
     String? location,
     String? notes,

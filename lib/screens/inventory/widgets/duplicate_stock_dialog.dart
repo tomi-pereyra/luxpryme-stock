@@ -137,7 +137,7 @@ class DuplicateStockDialog extends StatefulWidget {
                                 border: Border.all(color: sectorModel.color.withValues(alpha: 0.4)),
                               ),
                               child: Text(
-                                '${stock.quantity} ${stock.unitSymbol}',
+                                '${ProductModel.formatQuantity(stock.quantity)} ${stock.unitSymbol}',
                                 style: GoogleFonts.inter(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w800,
@@ -224,20 +224,24 @@ class _DuplicateStockDialogState extends State<DuplicateStockDialog> {
       return;
     }
 
-    final qty = int.tryParse(_qtyController.text.trim());
+    final parsed = ProductModel.parseQuantity(_qtyController.text);
+    final qty = parsed != null
+        ? (widget.product.allowsDecimals ? parsed : parsed.roundToDouble())
+        : null;
     if (qty == null || qty < 0) {
       setState(() => _errorMessage = 'Informe uma quantidade inicial válida (0 ou mais).');
       return;
     }
 
     final sectorName = InventoryService.instance.getMasterCategoryName(_selectedTargetSectorId!);
+    final formattedQty = ProductModel.formatQuantity(qty);
 
     final pin = await PinConfirmationDialog.show(
       context,
       title: 'Confirmar Duplicação de Estoque',
       subtitle:
           'Digite seu PIN de 4 dígitos para criar um estoque separado de "${widget.product.name}" no setor "$sectorName":',
-      itemName: '${widget.product.name} ($qty ${widget.product.unitSymbol} em $sectorName)',
+      itemName: '${widget.product.name} ($formattedQty ${widget.product.unitSymbol} em $sectorName)',
       actionLabel: 'Duplicar Estoque',
       actionColor: AppColors.primary,
       actionIcon: Icons.copy_all_outlined,
@@ -265,7 +269,7 @@ class _DuplicateStockDialogState extends State<DuplicateStockDialog> {
           SnackBar(
             backgroundColor: AppColors.stockNormal,
             content: Text(
-              'Estoque separado criado no setor "$sectorName" ($qty ${widget.product.unitSymbol})! Na aba "Todas" você verá a soma dos estoques.',
+              'Estoque separado criado no setor "$sectorName" ($formattedQty ${widget.product.unitSymbol})! Na aba "Todas" você verá a soma dos estoques.',
               style: GoogleFonts.inter(fontWeight: FontWeight.w600),
             ),
             duration: const Duration(seconds: 3),
@@ -428,11 +432,17 @@ class _DuplicateStockDialogState extends State<DuplicateStockDialog> {
                 const SizedBox(height: 6),
                 TextField(
                   controller: _qtyController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  keyboardType: TextInputType.numberWithOptions(
+                    decimal: widget.product.allowsDecimals,
+                  ),
+                  inputFormatters: [
+                    widget.product.allowsDecimals
+                        ? FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))
+                        : FilteringTextInputFormatter.digitsOnly,
+                  ],
                   autofocus: true,
                   decoration: InputDecoration(
-                    hintText: '0',
+                    hintText: widget.product.allowsDecimals ? 'Ex: 1,5' : '0',
                     suffixText: unit,
                     prefixIcon: const Icon(Icons.inventory_2_outlined),
                   ),
