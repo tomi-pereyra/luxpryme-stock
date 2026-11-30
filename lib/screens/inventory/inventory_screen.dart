@@ -1,6 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
@@ -63,7 +62,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   bool _isMobileSearchActive = false;
   bool _isSyncing = false;
 
-  bool get isWindowsDesktop => !kIsWeb && Platform.isWindows;
+  bool get isWindowsDesktop => defaultTargetPlatform == TargetPlatform.windows;
 
   @override
   void initState() {

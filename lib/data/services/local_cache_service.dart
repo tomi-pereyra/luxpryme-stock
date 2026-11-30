@@ -1,7 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
+import '../../core/utils/platform_io.dart';
 import '../models/category_model.dart';
 import '../models/master_category_model.dart';
 import '../models/operator_pin_model.dart';
@@ -13,47 +12,14 @@ class LocalCacheService {
   static final LocalCacheService instance = LocalCacheService._();
   LocalCacheService._();
 
-  Directory? _cacheDir;
-
-  Future<Directory> _getCacheDirectory() async {
-    if (_cacheDir != null) return _cacheDir!;
-
-    try {
-      if (!kIsWeb) {
-        final docsDir = await getApplicationDocumentsDirectory();
-        final dir = Directory('${docsDir.path}/luxpryme_offline_cache');
-        if (!await dir.exists()) {
-          await dir.create(recursive: true);
-        }
-        _cacheDir = dir;
-        return _cacheDir!;
-      }
-    } catch (e) {
-      debugPrint('Aviso: path_provider indisponível, usando fallback de diretório local: $e');
-    }
-
-    final fallback = Directory('.luxpryme_cache');
-    if (!fallback.existsSync()) {
-      fallback.createSync(recursive: true);
-    }
-    _cacheDir = fallback;
-    return _cacheDir!;
-  }
-
-  File _getFile(Directory dir, String filename) {
-    return File('${dir.path}/$filename');
-  }
-
   // ---------------------------------------------------------------------------
   // PRODUTOS
   // ---------------------------------------------------------------------------
 
   Future<void> saveProducts(List<ProductModel> products) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_products.json');
       final list = products.map((p) => p.toMap()).toList();
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('cached_products.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao salvar cache local de produtos: $e');
     }
@@ -61,12 +27,8 @@ class LocalCacheService {
 
   Future<List<ProductModel>?> loadProducts() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_products.json');
-      if (!await file.exists()) return null;
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return null;
+      final str = await PlatformIo.readCacheString('cached_products.json');
+      if (str == null || str.trim().isEmpty) return null;
 
       final List list = jsonDecode(str);
       return list
@@ -84,10 +46,8 @@ class LocalCacheService {
 
   Future<void> saveCategories(List<CategoryModel> categories) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_categories.json');
       final list = categories.map((c) => c.toMap()).toList();
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('cached_categories.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao salvar cache de categorias: $e');
     }
@@ -95,12 +55,8 @@ class LocalCacheService {
 
   Future<List<CategoryModel>?> loadCategories() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_categories.json');
-      if (!await file.exists()) return null;
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return null;
+      final str = await PlatformIo.readCacheString('cached_categories.json');
+      if (str == null || str.trim().isEmpty) return null;
 
       final List list = jsonDecode(str);
       return list
@@ -118,10 +74,8 @@ class LocalCacheService {
 
   Future<void> saveMasterCategories(List<MasterCategoryModel> masterCats) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_master_categories.json');
       final list = masterCats.map((mc) => mc.toMap()).toList();
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('cached_master_categories.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao salvar cache de categorias mestres: $e');
     }
@@ -129,12 +83,8 @@ class LocalCacheService {
 
   Future<List<MasterCategoryModel>?> loadMasterCategories() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_master_categories.json');
-      if (!await file.exists()) return null;
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return null;
+      final str = await PlatformIo.readCacheString('cached_master_categories.json');
+      if (str == null || str.trim().isEmpty) return null;
 
       final List list = jsonDecode(str);
       return list
@@ -152,10 +102,8 @@ class LocalCacheService {
 
   Future<void> savePins(List<OperatorPinModel> pins) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_pins.json');
       final list = pins.map((p) => p.toMap()).toList();
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('cached_pins.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao salvar cache de pins: $e');
     }
@@ -163,12 +111,8 @@ class LocalCacheService {
 
   Future<List<OperatorPinModel>?> loadPins() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_pins.json');
-      if (!await file.exists()) return null;
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return null;
+      final str = await PlatformIo.readCacheString('cached_pins.json');
+      if (str == null || str.trim().isEmpty) return null;
 
       final List list = jsonDecode(str);
       return list
@@ -186,10 +130,8 @@ class LocalCacheService {
 
   Future<void> saveMovements(List<StockMovementModel> movements) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_movements.json');
       final list = movements.map((m) => m.toMap()).toList();
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('cached_movements.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao salvar cache de movimentações: $e');
     }
@@ -197,12 +139,8 @@ class LocalCacheService {
 
   Future<List<StockMovementModel>?> loadMovements() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_movements.json');
-      if (!await file.exists()) return null;
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return null;
+      final str = await PlatformIo.readCacheString('cached_movements.json');
+      if (str == null || str.trim().isEmpty) return null;
 
       final List list = jsonDecode(str);
       return list
@@ -220,10 +158,8 @@ class LocalCacheService {
 
   Future<void> saveTrash(List<ProductModel> trash) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_trash.json');
       final list = trash.map((p) => p.toMap()).toList();
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('cached_trash.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao salvar cache de lixeira: $e');
     }
@@ -231,12 +167,8 @@ class LocalCacheService {
 
   Future<List<ProductModel>?> loadTrash() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'cached_trash.json');
-      if (!await file.exists()) return null;
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return null;
+      final str = await PlatformIo.readCacheString('cached_trash.json');
+      if (str == null || str.trim().isEmpty) return null;
 
       final List list = jsonDecode(str);
       return list
@@ -254,20 +186,16 @@ class LocalCacheService {
 
   Future<void> queueSyncAction(Map<String, dynamic> action) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'pending_sync_queue.json');
       List<dynamic> list = [];
-      if (await file.exists()) {
-        final str = await file.readAsString();
-        if (str.trim().isNotEmpty) {
-          list = jsonDecode(str);
-        }
+      final existing = await PlatformIo.readCacheString('pending_sync_queue.json');
+      if (existing != null && existing.trim().isNotEmpty) {
+        list = jsonDecode(existing);
       }
       list.add({
         ...action,
         '_queued_at': DateTime.now().toIso8601String(),
       });
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('pending_sync_queue.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao enfileirar ação de sincronização offline: $e');
     }
@@ -275,12 +203,8 @@ class LocalCacheService {
 
   Future<List<Map<String, dynamic>>> loadPendingSyncActions() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'pending_sync_queue.json');
-      if (!await file.exists()) return [];
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return [];
+      final str = await PlatformIo.readCacheString('pending_sync_queue.json');
+      if (str == null || str.trim().isEmpty) return [];
 
       final List list = jsonDecode(str);
       return list.map((e) => Map<String, dynamic>.from(e)).toList();
@@ -292,9 +216,7 @@ class LocalCacheService {
 
   Future<void> savePendingSyncActions(List<Map<String, dynamic>> actions) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'pending_sync_queue.json');
-      await file.writeAsString(jsonEncode(actions));
+      await PlatformIo.writeCacheString('pending_sync_queue.json', jsonEncode(actions));
     } catch (e) {
       debugPrint('Erro ao atualizar fila de sincronização: $e');
     }
@@ -302,11 +224,7 @@ class LocalCacheService {
 
   Future<void> clearPendingSyncActions() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'pending_sync_queue.json');
-      if (await file.exists()) {
-        await file.writeAsString(jsonEncode([]));
-      }
+      await PlatformIo.writeCacheString('pending_sync_queue.json', jsonEncode([]));
     } catch (e) {
       debugPrint('Erro ao limpar fila de sincronização: $e');
     }
@@ -318,10 +236,8 @@ class LocalCacheService {
 
   Future<void> saveConflicts(List<StockConflictModel> conflicts) async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'stock_conflicts.json');
       final list = conflicts.map((c) => c.toMap()).toList();
-      await file.writeAsString(jsonEncode(list));
+      await PlatformIo.writeCacheString('stock_conflicts.json', jsonEncode(list));
     } catch (e) {
       debugPrint('Erro ao salvar conflitos de estoque: $e');
     }
@@ -329,12 +245,8 @@ class LocalCacheService {
 
   Future<List<StockConflictModel>> loadConflicts() async {
     try {
-      final dir = await _getCacheDirectory();
-      final file = _getFile(dir, 'stock_conflicts.json');
-      if (!await file.exists()) return [];
-
-      final str = await file.readAsString();
-      if (str.trim().isEmpty) return [];
+      final str = await PlatformIo.readCacheString('stock_conflicts.json');
+      if (str == null || str.trim().isEmpty) return [];
 
       final List list = jsonDecode(str);
       return list

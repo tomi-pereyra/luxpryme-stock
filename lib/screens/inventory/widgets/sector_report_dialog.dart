@@ -1,16 +1,14 @@
-import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/utils/platform_io.dart';
 import '../../../data/models/master_category_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
@@ -47,92 +45,22 @@ class SectorReportDialog extends StatefulWidget {
     );
   }
 
-  /// Utilitário compartilhado para salvar/exportar um arquivo PDF no Windows ou Android
+  /// Utilitário compartilhado para salvar/exportar um arquivo PDF no Windows, Web (Windows 7) ou Android
   static Future<String?> saveOrSharePdfFile({
     required Uint8List pdfBytes,
     required String fileName,
   }) async {
-    if (!kIsWeb && Platform.isWindows) {
-      String defaultDirPath;
-      try {
-        final downloadsDir = await getDownloadsDirectory();
-        if (downloadsDir != null && await downloadsDir.exists()) {
-          defaultDirPath = downloadsDir.path;
-        } else {
-          final docsDir = await getApplicationDocumentsDirectory();
-          defaultDirPath = docsDir.path;
-        }
-      } catch (_) {
-        final docsDir = await getApplicationDocumentsDirectory();
-        defaultDirPath = docsDir.path;
-      }
-
-      String? targetPath;
-      try {
-        final safeFileName = fileName.replaceAll("'", '');
-        final safeDir = defaultDirPath.replaceAll("'", "''");
-        final psScript = '''
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Windows.Forms
-\$dlg = New-Object System.Windows.Forms.SaveFileDialog
-\$dlg.Title = 'Exportar Relatorio como PDF'
-\$dlg.Filter = 'Arquivo PDF (*.pdf)|*.pdf'
-\$dlg.DefaultExt = 'pdf'
-\$dlg.AddExtension = \$true
-\$dlg.FileName = '$safeFileName'
-\$dlg.InitialDirectory = '$safeDir'
-\$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = \$true; ShowInTaskbar = \$false}
-\$res = \$dlg.ShowDialog(\$owner)
-\$owner.Dispose()
-if (\$res -eq [System.Windows.Forms.DialogResult]::OK) {
-  Write-Output \$dlg.FileName
-} else {
-  Write-Output '__CANCELLED__'
-}
-''';
-        final result = await Process.run(
-          'powershell',
-          ['-NoProfile', '-Sta', '-Command', psScript],
-          stdoutEncoding: utf8,
-          stderrEncoding: utf8,
-        );
-
-        final output = result.stdout.toString().trim();
-        if (output == '__CANCELLED__') {
-          return null; // Cancelado pelo usuário na janela Salvar Como
-        }
-        if (result.exitCode == 0 && output.isNotEmpty) {
-          targetPath = output.split(RegExp(r'[\r\n]+')).last.trim();
-        }
-      } catch (_) {
-        // Fallback automático para a pasta Downloads/Documentos
-      }
-
-      targetPath ??= '$defaultDirPath${Platform.pathSeparator}$fileName';
-      if (!targetPath.toLowerCase().endsWith('.pdf')) {
-        targetPath = '$targetPath.pdf';
-      }
-
-      final file = File(targetPath);
-      await file.writeAsBytes(pdfBytes, flush: true);
-
-      // Abre o arquivo PDF recém-exportado no visualizador padrão do Windows
-      try {
-        await Process.run('cmd', ['/c', 'start', '', targetPath]);
-      } catch (_) {}
-
-      return targetPath;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+      return PlatformIo.savePdfWithWindowsDialog(
+        pdfBytes: pdfBytes,
+        fileName: fileName,
+      );
     }
 
-    // Android / Mobile: salva cópia local e abre o menu nativo de salvar/compartilhar arquivo PDF
+    // Android / Mobile / Web (Windows 7): salva cópia local (quando disponível) e baixa/compartilha o PDF
     String? savedPath;
     if (!kIsWeb) {
-      try {
-        final docs = await getApplicationDocumentsDirectory();
-        final file = File('${docs.path}/$fileName');
-        await file.writeAsBytes(pdfBytes, flush: true);
-        savedPath = file.path;
-      } catch (_) {}
+      savedPath = await PlatformIo.saveBinaryToDocuments(fileName, pdfBytes);
     }
 
     await Printing.sharePdf(
@@ -390,15 +318,10 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
 
     String? savedPath;
     if (!kIsWeb) {
-      try {
-        final docs = await getApplicationDocumentsDirectory();
-        final slug = InventoryService.instance.generateMasterCategorySlug(sectorName);
-        final prefix = widget.isArchived ? 'relatorio_arquivados' : 'relatorio_setor';
-        final fileName = '${prefix}_${slug}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
-        final file = File('${docs.path}/$fileName');
-        await file.writeAsString(csvContent);
-        savedPath = file.path;
-      } catch (_) {}
+      final slug = InventoryService.instance.generateMasterCategorySlug(sectorName);
+      final prefix = widget.isArchived ? 'relatorio_arquivados' : 'relatorio_setor';
+      final fileName = '${prefix}_${slug}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
+      savedPath = await PlatformIo.saveTextToDocuments(fileName, csvContent);
     }
 
     if (mounted) {

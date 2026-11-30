@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/utils/platform_io.dart';
 import '../datasources/default_categories.dart';
 import '../models/cart_item_model.dart';
 import '../models/category_model.dart';
@@ -206,9 +206,8 @@ class InventoryService {
 
     // Carrega dados locais de produtos se o arquivo local_products.json existir na máquina (ignorado no git)
     try {
-      final file = File('local_products.json');
-      if (file.existsSync()) {
-        final jsonStr = file.readAsStringSync();
+      final jsonStr = PlatformIo.readLocalFileSync('local_products.json');
+      if (jsonStr != null && jsonStr.isNotEmpty) {
         final List list = jsonDecode(jsonStr);
         final catMap = {for (var c in _localCategories) c.id: c.name};
         _localProducts = list.map((item) {
@@ -270,9 +269,8 @@ class InventoryService {
 
     _masterCategories = List.from(defaultMasterCategories);
     try {
-      final file = File('local_master_categories.json');
-      if (file.existsSync()) {
-        final jsonStr = file.readAsStringSync();
+      final jsonStr = PlatformIo.readLocalFileSync('local_master_categories.json');
+      if (jsonStr != null && jsonStr.isNotEmpty) {
         final List list = jsonDecode(jsonStr);
         final custom = list
             .map((e) => MasterCategoryModel.fromMap(Map<String, dynamic>.from(e)))
@@ -1256,9 +1254,8 @@ class InventoryService {
   void _saveMasterCategoriesLocal() {
     unawaited(LocalCacheService.instance.saveMasterCategories(_masterCategories));
     try {
-      final file = File('local_master_categories.json');
       final list = _masterCategories.map((mc) => mc.toMap()).toList();
-      file.writeAsStringSync(jsonEncode(list));
+      PlatformIo.writeLocalFileSync('local_master_categories.json', jsonEncode(list));
     } catch (_) {}
   }
 
