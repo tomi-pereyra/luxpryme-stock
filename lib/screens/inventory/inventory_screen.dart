@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/widgets/horizontal_wheel_scroll.dart';
 import '../../core/widgets/lux_logo.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/master_category_model.dart';
@@ -1419,16 +1420,28 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   ),
                 )
               : AppBar(
+                  leadingWidth: isMobile ? 54 : 56,
                   leading: const Padding(
-                    padding: EdgeInsets.only(left: 16),
-                    child: LuxLogo(
-                      size: 34,
-                      variant: LuxLogoVariant.whiteOnBlue,
-                      showBrandName: false,
+                    padding: EdgeInsets.only(left: 14),
+                    child: Center(
+                      child: LuxLogo(
+                        size: 34,
+                        variant: LuxLogoVariant.whiteOnBlue,
+                        showBrandName: false,
+                      ),
                     ),
                   ),
+                  titleSpacing: isMobile ? 4 : 12,
                   title: isMobile
-                      ? null
+                      ? Text(
+                          'Luxpryme',
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textPrimary,
+                          ),
+                        )
                       : Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -1498,97 +1511,97 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       },
                     ),
 
-                    // Botão Relatório de Setor
-                    IconButton(
-                      icon: const Icon(Icons.assessment_outlined),
-                      tooltip: 'Gerar Relatório de Setor',
-                      onPressed: () => SectorReportDialog.show(
-                        context,
-                        initialSectorId: _selectedMasterCategory,
-                        isArchived: false,
-                      ),
-                    ),
-
-                    // Botão Produtos Arquivados (sem badge de quantidade)
-                    IconButton(
-                      icon: const Icon(Icons.archive_outlined),
-                      tooltip: 'Produtos Arquivados',
-                      onPressed: _openArchivedScreen,
-                    ),
-
-                    // Botão Histórico e Relatórios
-                    IconButton(
-                      icon: const Icon(Icons.history_outlined),
-                      tooltip: 'Histórico & Relatórios de Movimentação',
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => HistoryScreen(categories: categories),
-                          ),
-                        );
-                      },
-                    ),
-
-                    // Botão Lixeira de Produtos com Badge
-                    StreamBuilder<List<ProductModel>>(
-                      stream: InventoryService.instance.streamTrashProducts(),
-                      builder: (context, snapshot) {
-                        final count = snapshot.data?.length ?? 0;
-                        return Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.delete_outline),
-                              tooltip: 'Lixeira de Produtos Excluídos',
-                              onPressed: () => TrashBinDialog.show(context),
-                            ),
-                            if (count > 0)
-                              Positioned(
-                                right: 6,
-                                top: 8,
-                                child: Container(
-                                  padding: const EdgeInsets.all(4),
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFFD97706),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  constraints: const BoxConstraints(
-                                    minWidth: 16,
-                                    minHeight: 16,
-                                  ),
-                                  child: Text(
-                                    '$count',
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
-
-                    // Botão Painel do Administrador (Exclusivo Windows e restrito para tomibr20@gmail.com)
-                    if (isWindowsDesktop && InventoryService.instance.isAdminUser) ...[
+                    if (!isMobile) ...[
+                      // Botão Relatório de Setor
                       IconButton(
-                        icon: const Icon(Icons.admin_panel_settings_outlined, color: AppColors.primary),
-                        tooltip: 'Painel do Administrador (Exclusivo tomibr20@gmail.com)',
+                        icon: const Icon(Icons.assessment_outlined),
+                        tooltip: 'Gerar Relatório de Setor',
+                        onPressed: () => SectorReportDialog.show(
+                          context,
+                          initialSectorId: _selectedMasterCategory,
+                          isArchived: false,
+                        ),
+                      ),
+
+                      // Botão Produtos Arquivados (sem badge de quantidade)
+                      IconButton(
+                        icon: const Icon(Icons.archive_outlined),
+                        tooltip: 'Produtos Arquivados',
+                        onPressed: _openArchivedScreen,
+                      ),
+
+                      // Botão Histórico e Relatórios
+                      IconButton(
+                        icon: const Icon(Icons.history_outlined),
+                        tooltip: 'Histórico & Relatórios de Movimentação',
                         onPressed: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => const AdminPanelScreen(),
+                              builder: (_) => HistoryScreen(categories: categories),
                             ),
                           );
                         },
                       ),
-                    ],
 
-                    // Gerenciar Categorias (Apenas no desktop; no mobile fica no menu inferior direito)
-                    if (!isMobile)
+                      // Botão Lixeira de Produtos com Badge
+                      StreamBuilder<List<ProductModel>>(
+                        stream: InventoryService.instance.streamTrashProducts(),
+                        builder: (context, snapshot) {
+                          final count = snapshot.data?.length ?? 0;
+                          return Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline),
+                                tooltip: 'Lixeira de Produtos Excluídos',
+                                onPressed: () => TrashBinDialog.show(context),
+                              ),
+                              if (count > 0)
+                                Positioned(
+                                  right: 6,
+                                  top: 8,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFFD97706),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    constraints: const BoxConstraints(
+                                      minWidth: 16,
+                                      minHeight: 16,
+                                    ),
+                                    child: Text(
+                                      '$count',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+
+                      // Botão Painel do Administrador (Exclusivo Windows e restrito para tomibr20@gmail.com)
+                      if (isWindowsDesktop && InventoryService.instance.isAdminUser) ...[
+                        IconButton(
+                          icon: const Icon(Icons.admin_panel_settings_outlined, color: AppColors.primary),
+                          tooltip: 'Painel do Administrador (Exclusivo tomibr20@gmail.com)',
+                          onPressed: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const AdminPanelScreen(),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+
+                      // Gerenciar Categorias (Apenas no desktop; no mobile fica no menu inferior direito)
                       IconButton(
                         icon: const Icon(Icons.category_outlined),
                         tooltip: 'Gerenciar Categorias',
@@ -1601,6 +1614,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           );
                         },
                       ),
+                    ],
 
                     // Sincronizar Estoque
                     IconButton(
@@ -1615,13 +1629,115 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       onPressed: _isSyncing ? null : _handleManualSync,
                     ),
 
-                    // Logout
-                    IconButton(
-                      icon: const Icon(Icons.logout_outlined, color: AppColors.stockZero),
-                      tooltip: 'Sair da conta',
-                      onPressed: _handleLogout,
-                    ),
-                    const SizedBox(width: 8),
+                    if (!isMobile)
+                      // Logout
+                      IconButton(
+                        icon: const Icon(Icons.logout_outlined, color: AppColors.stockZero),
+                        tooltip: 'Sair da conta',
+                        onPressed: _handleLogout,
+                      ),
+
+                    // Menu compacto no celular (evita sobreposição de ícones na barra superior)
+                    if (isMobile)
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert),
+                        tooltip: 'Mais opções',
+                        onSelected: (val) {
+                          if (val == 'report') {
+                            SectorReportDialog.show(
+                              context,
+                              initialSectorId: _selectedMasterCategory,
+                              isArchived: false,
+                            );
+                          } else if (val == 'archived') {
+                            _openArchivedScreen();
+                          } else if (val == 'history') {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => HistoryScreen(categories: categories),
+                              ),
+                            );
+                          } else if (val == 'trash') {
+                            TrashBinDialog.show(context);
+                          } else if (val == 'admin') {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => const AdminPanelScreen(),
+                              ),
+                            );
+                          } else if (val == 'logout') {
+                            _handleLogout();
+                          }
+                        },
+                        itemBuilder: (context) {
+                          final trashCount = InventoryService.instance.currentTrashProducts.length;
+                          return [
+                            const PopupMenuItem(
+                              value: 'report',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.assessment_outlined, size: 19, color: AppColors.primary),
+                                  SizedBox(width: 10),
+                                  Text('Relatório de Setor'),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'archived',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.archive_outlined, size: 19, color: Color(0xFFD97706)),
+                                  SizedBox(width: 10),
+                                  Text('Produtos Arquivados'),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'history',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.history_outlined, size: 19, color: AppColors.textPrimary),
+                                  SizedBox(width: 10),
+                                  Text('Histórico & Relatórios'),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'trash',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.delete_outline, size: 19, color: Color(0xFFD97706)),
+                                  const SizedBox(width: 10),
+                                  Text(trashCount > 0 ? 'Lixeira ($trashCount)' : 'Lixeira'),
+                                ],
+                              ),
+                            ),
+                            if (InventoryService.instance.isAdminUser)
+                              const PopupMenuItem(
+                                value: 'admin',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.admin_panel_settings_outlined, size: 19, color: AppColors.primary),
+                                    SizedBox(width: 10),
+                                    Text('Painel do Administrador'),
+                                  ],
+                                ),
+                              ),
+                            const PopupMenuDivider(),
+                            const PopupMenuItem(
+                              value: 'logout',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.logout_outlined, size: 19, color: AppColors.stockZero),
+                                  SizedBox(width: 10),
+                                  Text('Sair da conta', style: TextStyle(color: AppColors.stockZero)),
+                                ],
+                              ),
+                            ),
+                          ];
+                        },
+                      ),
+                    SizedBox(width: isMobile ? 4 : 8),
                   ],
                 ),
           body: StreamBuilder<List<ProductModel>>(
@@ -1735,10 +1851,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     child: Row(
                       children: [
                         Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
+                          child: HorizontalWheelScroll(
+                            builder: (context, scrollController) => SingleChildScrollView(
+                              controller: scrollController,
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
                                 _buildMasterCategoryChip(
                                   'todas',
                                   'Todas',
@@ -1806,6 +1924,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   ),
                                 ),
                               ],
+                              ),
                             ),
                           ),
                         ),

@@ -549,75 +549,112 @@ class _CategoriesManageDialogState extends State<CategoriesManageDialog> {
                                 .where((p) => p.categoryIds.contains(cat.id))
                                 .length;
 
-                            return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              leading: const CircleAvatar(
-                                radius: 16,
-                                backgroundColor: AppColors.primaryContainer,
-                                child: Icon(Icons.label_outline, size: 16, color: AppColors.primary),
-                              ),
-                              title: Row(
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
                                 children: [
+                                  const CircleAvatar(
+                                    radius: 15,
+                                    backgroundColor: AppColors.primaryContainer,
+                                    child: Icon(Icons.label_outline,
+                                        size: 15, color: AppColors.primary),
+                                  ),
+                                  const SizedBox(width: 10),
                                   Expanded(
-                                    child: Text(
-                                      cat.name,
-                                      style: GoogleFonts.inter(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          cat.name,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 2,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          children: [
+                                            if (linkedCount > 0)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 6, vertical: 1.5),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.background,
+                                                  borderRadius: BorderRadius.circular(8),
+                                                  border: Border.all(color: AppColors.border),
+                                                ),
+                                                child: Text(
+                                                  '$linkedCount item(ns)',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: AppColors.textSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                            if (cat.description != null &&
+                                                cat.description!.isNotEmpty)
+                                              Text(
+                                                cat.description!,
+                                                style: GoogleFonts.inter(
+                                                  fontSize: 11.5,
+                                                  color: AppColors.textSecondary,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                          ],
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  if (linkedCount > 0)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.background,
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(color: AppColors.border),
+                                  const SizedBox(width: 4),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.all(6),
+                                        constraints: const BoxConstraints(),
+                                        icon: const Icon(Icons.swap_horiz_rounded,
+                                            size: 19, color: Color(0xFF0284C7)),
+                                        tooltip:
+                                            'Selecionar produtos desta categoria e trocar de categoria',
+                                        onPressed: () {
+                                          BatchChangeCategoryDialog.show(
+                                            context,
+                                            initialSourceCategoryId: cat.id,
+                                            initialSectorId: widget.initialSectorId,
+                                          );
+                                        },
                                       ),
-                                      child: Text(
-                                        '$linkedCount item(ns)',
-                                        style: GoogleFonts.inter(fontSize: 10, color: AppColors.textSecondary),
+                                      const SizedBox(width: 2),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.all(6),
+                                        constraints: const BoxConstraints(),
+                                        icon: const Icon(Icons.edit_outlined,
+                                            size: 18, color: AppColors.primary),
+                                        tooltip: 'Renomear / editar categoria',
+                                        onPressed: () =>
+                                            _openEditCategoryDialog(cat, allSectors, allProducts),
                                       ),
-                                    ),
-                                ],
-                              ),
-                              subtitle: cat.description != null && cat.description!.isNotEmpty
-                                  ? Text(
-                                      cat.description!,
-                                      style: GoogleFonts.inter(
-                                        fontSize: 12,
-                                        color: AppColors.textSecondary,
+                                      const SizedBox(width: 2),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.all(6),
+                                        constraints: const BoxConstraints(),
+                                        icon: const Icon(Icons.delete_outline,
+                                            size: 18, color: AppColors.stockZero),
+                                        tooltip: 'Excluir categoria',
+                                        onPressed: () => _handleDelete(cat, linkedCount),
                                       ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    )
-                                  : null,
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  IconButton(
-                                    icon: const Icon(Icons.swap_horiz_rounded,
-                                        size: 19, color: Color(0xFF0284C7)),
-                                    tooltip: 'Selecionar produtos desta categoria e trocar de categoria',
-                                    onPressed: () {
-                                      BatchChangeCategoryDialog.show(
-                                        context,
-                                        initialSourceCategoryId: cat.id,
-                                        initialSectorId: widget.initialSectorId,
-                                      );
-                                    },
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
-                                    tooltip: 'Renomear / editar categoria',
-                                    onPressed: () => _openEditCategoryDialog(cat, allSectors, allProducts),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.delete_outline,
-                                        size: 18, color: AppColors.stockZero),
-                                    tooltip: 'Excluir categoria',
-                                    onPressed: () => _handleDelete(cat, linkedCount),
+                                    ],
                                   ),
                                 ],
                               ),

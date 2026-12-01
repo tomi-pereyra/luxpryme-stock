@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/horizontal_wheel_scroll.dart';
 import '../../../data/models/category_model.dart';
 
 class CategoryFilterBar extends StatelessWidget {
@@ -98,10 +99,12 @@ class CategoryFilterBar extends StatelessWidget {
 
       return SizedBox(
         height: 44,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          children: [
+        child: HorizontalWheelScroll(
+          builder: (context, scrollController) => ListView(
+            controller: scrollController,
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            children: [
             // Chip da Categoria Selecionada (Com 'X' para deselecionar e voltar todas)
             ActionChip(
               avatar: const Icon(Icons.close, size: 16, color: Colors.white),
@@ -239,6 +242,7 @@ class CategoryFilterBar extends StatelessWidget {
               onPressed: () => _showAddSubcategoryDialog(context),
             ),
           ],
+          ),
         ),
       );
     }
@@ -249,12 +253,14 @@ class CategoryFilterBar extends StatelessWidget {
     // -------------------------------------------------------------------------
     return SizedBox(
       height: 44,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: categories.length + 2, // 'Todos' + Categorias + Botão Gerenciar (+)
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
+      child: HorizontalWheelScroll(
+        builder: (context, scrollController) => ListView.separated(
+          controller: scrollController,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          itemCount: categories.length + 2, // 'Todos' + Categorias + Botão Gerenciar (+)
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
           // Opção "Todos"
           if (index == 0) {
             return ChoiceChip(
@@ -326,6 +332,7 @@ class CategoryFilterBar extends StatelessWidget {
             ),
           );
         },
+        ),
       ),
     );
   }

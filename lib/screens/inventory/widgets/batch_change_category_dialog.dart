@@ -792,28 +792,23 @@ class _BatchChangeCategoryDialogState extends State<BatchChangeCategoryDialog> {
                             ),
                     ),
 
-                    // Rodapé
+                    // Rodapé Responsivo
                     const Divider(height: 1, color: AppColors.border),
                     Padding(
                       padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${_selectedProductIds.length} produto(s) selecionado(s)',
-                              style: GoogleFonts.inter(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
-                              ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isNarrow = constraints.maxWidth < 460;
+                          final summaryText = Text(
+                            '${_selectedProductIds.length} produto(s) selecionado(s)',
+                            textAlign: isNarrow ? TextAlign.center : TextAlign.left,
+                            style: GoogleFonts.inter(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
                             ),
-                          ),
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('Cancelar'),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton.icon(
+                          );
+                          final confirmButton = ElevatedButton.icon(
                             icon: _isSaving
                                 ? const SizedBox(
                                     width: 16,
@@ -825,19 +820,48 @@ class _BatchChangeCategoryDialogState extends State<BatchChangeCategoryDialog> {
                                   )
                                 : const Icon(Icons.swap_horiz_rounded, size: 18),
                             label: Text(
-                              _isSaving
-                                  ? 'Transferindo...'
-                                  : 'Trocar Categoria',
-                              style: GoogleFonts.inter(
-                                  fontWeight: FontWeight.w700),
+                              _isSaving ? 'Transferindo...' : 'Trocar Categoria',
+                              style: GoogleFonts.inter(fontWeight: FontWeight.w700),
                             ),
                             onPressed: (_selectedProductIds.isEmpty ||
                                     _targetCategoryId == null ||
                                     _isSaving)
                                 ? null
                                 : () => _handleConfirm(allCategories),
-                          ),
-                        ],
+                          );
+
+                          if (isNarrow) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                summaryText,
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    TextButton(
+                                      onPressed: () => Navigator.of(context).pop(),
+                                      child: const Text('Cancelar'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: confirmButton),
+                                  ],
+                                ),
+                              ],
+                            );
+                          }
+
+                          return Row(
+                            children: [
+                              Expanded(child: summaryText),
+                              TextButton(
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Cancelar'),
+                              ),
+                              const SizedBox(width: 8),
+                              confirmButton,
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ],

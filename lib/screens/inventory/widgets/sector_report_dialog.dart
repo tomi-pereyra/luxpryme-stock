@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/platform_io.dart';
+import '../../../core/widgets/horizontal_wheel_scroll.dart';
 import '../../../data/models/master_category_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
@@ -437,48 +438,51 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                               style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700),
                             ),
                             const SizedBox(height: 8),
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: [
-                                  ...masterCats.map((mc) {
-                                    final selected = _selectedSectorId.toLowerCase() == mc.id.toLowerCase();
-                                    return Padding(
-                                      padding: const EdgeInsets.only(right: 8),
-                                      child: ChoiceChip(
-                                        avatar: Icon(
-                                          mc.icon,
-                                          size: 15,
-                                          color: selected ? mc.color : AppColors.textSecondary,
+                            HorizontalWheelScroll(
+                              builder: (context, scrollController) => SingleChildScrollView(
+                                controller: scrollController,
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
+                                    ...masterCats.map((mc) {
+                                      final selected = _selectedSectorId.toLowerCase() == mc.id.toLowerCase();
+                                      return Padding(
+                                        padding: const EdgeInsets.only(right: 8),
+                                        child: ChoiceChip(
+                                          avatar: Icon(
+                                            mc.icon,
+                                            size: 15,
+                                            color: selected ? mc.color : AppColors.textSecondary,
+                                          ),
+                                          label: Text(mc.name),
+                                          selected: selected,
+                                          selectedColor: mc.color.withValues(alpha: 0.16),
+                                          labelStyle: GoogleFonts.inter(
+                                            fontSize: 12,
+                                            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                            color: selected ? mc.color : AppColors.textPrimary,
+                                          ),
+                                          onSelected: (_) {
+                                            setState(() => _selectedSectorId = mc.id);
+                                          },
                                         ),
-                                        label: Text(mc.name),
-                                        selected: selected,
-                                        selectedColor: mc.color.withValues(alpha: 0.16),
-                                        labelStyle: GoogleFonts.inter(
-                                          fontSize: 12,
-                                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                                          color: selected ? mc.color : AppColors.textPrimary,
-                                        ),
-                                        onSelected: (_) {
-                                          setState(() => _selectedSectorId = mc.id);
-                                        },
+                                      );
+                                    }),
+                                    ChoiceChip(
+                                      label: const Text('Todos os Setores'),
+                                      selected: _selectedSectorId == 'todas',
+                                      selectedColor: AppColors.primaryContainer,
+                                      labelStyle: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: _selectedSectorId == 'todas' ? FontWeight.w700 : FontWeight.w500,
+                                        color: _selectedSectorId == 'todas' ? AppColors.primaryDark : AppColors.textPrimary,
                                       ),
-                                    );
-                                  }),
-                                  ChoiceChip(
-                                    label: const Text('Todos os Setores'),
-                                    selected: _selectedSectorId == 'todas',
-                                    selectedColor: AppColors.primaryContainer,
-                                    labelStyle: GoogleFonts.inter(
-                                      fontSize: 12,
-                                      fontWeight: _selectedSectorId == 'todas' ? FontWeight.w700 : FontWeight.w500,
-                                      color: _selectedSectorId == 'todas' ? AppColors.primaryDark : AppColors.textPrimary,
+                                      onSelected: (_) {
+                                        setState(() => _selectedSectorId = 'todas');
+                                      },
                                     ),
-                                    onSelected: (_) {
-                                      setState(() => _selectedSectorId = 'todas');
-                                    },
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -519,9 +523,11 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                       ),
                       const SizedBox(height: 12),
 
-                      // Barra de Resumo
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      // Barra de Resumo (Responsiva com Wrap para nunca cortar no Android)
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 10,
+                        runSpacing: 4,
                         children: [
                           Text(
                             'Setor: $sectorName • ${reportItems.length} produto(s)',
@@ -545,126 +551,138 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
 
                       // Tabela de Visualização Prévia (Cód. Interno | Nome | Qtd.)
                       Expanded(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppColors.border),
-                          ),
-                          child: Column(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                decoration: const BoxDecoration(
-                                  color: AppColors.primaryContainer,
-                                  borderRadius: BorderRadius.vertical(top: Radius.circular(9)),
-                                ),
-                                child: Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 105,
-                                      child: Text(
-                                        'Cód. Interno',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.primaryDark,
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: Text(
-                                        'Nome do Produto',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.primaryDark,
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 85,
-                                      child: Text(
-                                        'Estoque',
-                                        textAlign: TextAlign.right,
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.primaryDark,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                        child: LayoutBuilder(
+                          builder: (context, tableConstraints) {
+                            final isCompactTable = tableConstraints.maxWidth < 420;
+                            final double codeColWidth = isCompactTable ? 68 : 105;
+                            final double stockColWidth = isCompactTable ? 76 : 90;
+
+                            return Container(
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: AppColors.border),
                               ),
-                              const Divider(height: 1, color: AppColors.border),
-                              Expanded(
-                                child: reportItems.isEmpty
-                                    ? Center(
-                                        child: Text(
-                                          widget.isArchived
-                                              ? 'Nenhum produto arquivado neste setor.'
-                                              : 'Nenhum produto encontrado neste setor.',
-                                          style: GoogleFonts.inter(color: AppColors.textMuted),
+                              child: Column(
+                                children: [
+                                  Container(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: isCompactTable ? 8 : 12,
+                                      vertical: 10,
+                                    ),
+                                    decoration: const BoxDecoration(
+                                      color: AppColors.primaryContainer,
+                                      borderRadius: BorderRadius.vertical(top: Radius.circular(9)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        SizedBox(
+                                          width: codeColWidth,
+                                          child: Text(
+                                            isCompactTable ? 'Cód.' : 'Cód. Interno',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.primaryDark,
+                                            ),
+                                          ),
                                         ),
-                                      )
-                                    : ListView.separated(
-                                        itemCount: reportItems.length,
-                                        separatorBuilder: (_, _) =>
-                                            const Divider(height: 1, color: AppColors.border),
-                                        itemBuilder: (context, index) {
-                                          final p = reportItems[index];
-                                          final code = (p.internalCode ?? p.code ?? '').trim();
-                                          return Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 12,
-                                              vertical: 8,
+                                        Expanded(
+                                          child: Text(
+                                            'Nome do Produto',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.primaryDark,
                                             ),
-                                            child: Row(
-                                              children: [
-                                                SizedBox(
-                                                  width: 105,
-                                                  child: Text(
-                                                    code.isEmpty ? '-' : code,
-                                                    style: GoogleFonts.robotoMono(
-                                                      fontSize: 12,
-                                                      fontWeight: FontWeight.w600,
-                                                      color: AppColors.primaryDark,
-                                                    ),
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: Text(
-                                                    p.name,
-                                                    style: GoogleFonts.inter(
-                                                      fontSize: 12.5,
-                                                      fontWeight: FontWeight.w500,
-                                                      color: AppColors.textPrimary,
-                                                    ),
-                                                  ),
-                                                ),
-                                                SizedBox(
-                                                  width: 85,
-                                                  child: Text(
-                                                    '${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}',
-                                                    textAlign: TextAlign.right,
-                                                    style: GoogleFonts.inter(
-                                                      fontSize: 12.5,
-                                                      fontWeight: FontWeight.w700,
-                                                      color: p.quantity > 0
-                                                          ? AppColors.stockNormal
-                                                          : AppColors.stockZero,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: stockColWidth,
+                                          child: Text(
+                                            'Estoque',
+                                            textAlign: TextAlign.right,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.primaryDark,
                                             ),
-                                          );
-                                        },
-                                      ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(height: 1, color: AppColors.border),
+                                  Expanded(
+                                    child: reportItems.isEmpty
+                                        ? Center(
+                                            child: Text(
+                                              widget.isArchived
+                                                  ? 'Nenhum produto arquivado neste setor.'
+                                                  : 'Nenhum produto encontrado neste setor.',
+                                              style: GoogleFonts.inter(color: AppColors.textMuted),
+                                            ),
+                                          )
+                                        : ListView.separated(
+                                            itemCount: reportItems.length,
+                                            separatorBuilder: (_, _) =>
+                                                const Divider(height: 1, color: AppColors.border),
+                                            itemBuilder: (context, index) {
+                                              final p = reportItems[index];
+                                              final code = (p.internalCode ?? p.code ?? '').trim();
+                                              return Padding(
+                                                padding: EdgeInsets.symmetric(
+                                                  horizontal: isCompactTable ? 8 : 12,
+                                                  vertical: 8,
+                                                ),
+                                                child: Row(
+                                                  children: [
+                                                    SizedBox(
+                                                      width: codeColWidth,
+                                                      child: Text(
+                                                        code.isEmpty ? '-' : code,
+                                                        style: GoogleFonts.robotoMono(
+                                                          fontSize: 11.5,
+                                                          fontWeight: FontWeight.w600,
+                                                          color: AppColors.primaryDark,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    Expanded(
+                                                      child: Text(
+                                                        p.name,
+                                                        style: GoogleFonts.inter(
+                                                          fontSize: 12,
+                                                          fontWeight: FontWeight.w500,
+                                                          color: AppColors.textPrimary,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    SizedBox(
+                                                      width: stockColWidth,
+                                                      child: Text(
+                                                        '${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}',
+                                                        textAlign: TextAlign.right,
+                                                        style: GoogleFonts.inter(
+                                                          fontSize: 12,
+                                                          fontWeight: FontWeight.w700,
+                                                          color: p.quantity > 0
+                                                              ? AppColors.stockNormal
+                                                              : AppColors.stockZero,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            );
+                          },
                         ),
                       ),
                       const SizedBox(height: 14),

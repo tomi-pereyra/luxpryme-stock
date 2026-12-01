@@ -138,6 +138,7 @@ class _LibraryModeScreenState extends State<LibraryModeScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
+        titleSpacing: 4,
         title: Row(
           children: [
             Container(
@@ -146,34 +147,44 @@ class _LibraryModeScreenState extends State<LibraryModeScreen> {
                 color: AppColors.primaryContainer,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.account_tree_outlined, color: AppColors.primary, size: 20),
+              child: const Icon(Icons.account_tree_outlined, color: AppColors.primary, size: 18),
             ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Modo Biblioteca',
-                  style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  'Explorador hierárquico de Categorias e Sub-categorias',
-                  style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSecondary),
-                ),
-              ],
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Modo Biblioteca',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    'Categorias e Sub-categorias',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSecondary),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
           TextButton.icon(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              visualDensity: VisualDensity.compact,
+            ),
             onPressed: _handleShowAll,
-            icon: const Icon(Icons.all_inclusive, size: 16),
+            icon: const Icon(Icons.all_inclusive, size: 15),
             label: Text(
               'Ver Tudo',
               style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
         ],
       ),
       body: Column(
@@ -206,7 +217,7 @@ class _LibraryModeScreenState extends State<LibraryModeScreen> {
                   children: [
                     Expanded(
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF1F5F9),
                           borderRadius: BorderRadius.circular(8),
@@ -214,13 +225,17 @@ class _LibraryModeScreenState extends State<LibraryModeScreen> {
                         child: Row(
                           children: [
                             const Icon(Icons.category_outlined, size: 16, color: AppColors.primary),
-                            const SizedBox(width: 8),
-                            Text(
-                              '$totalCategories Categorias',
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '$totalCategories Categorias',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textPrimary,
+                                ),
                               ),
                             ),
                           ],
@@ -230,7 +245,7 @@ class _LibraryModeScreenState extends State<LibraryModeScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
                           color: const Color(0xFFF1F5F9),
                           borderRadius: BorderRadius.circular(8),
@@ -238,13 +253,17 @@ class _LibraryModeScreenState extends State<LibraryModeScreen> {
                         child: Row(
                           children: [
                             const Icon(Icons.inventory_2_outlined, size: 16, color: AppColors.stockNormal),
-                            const SizedBox(width: 8),
-                            Text(
-                              '$totalProducts Itens em Estoque',
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '$totalProducts Itens',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textPrimary,
+                                ),
                               ),
                             ),
                           ],

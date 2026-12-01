@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/widgets/horizontal_wheel_scroll.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/master_category_model.dart';
 import '../../data/models/product_model.dart';
@@ -698,10 +699,12 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                         child: Row(
                           children: [
                             Expanded(
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: Row(
-                                  children: [
+                              child: HorizontalWheelScroll(
+                                builder: (context, scrollController) => SingleChildScrollView(
+                                  controller: scrollController,
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
                                     _buildSectorChip(
                                       'todas',
                                       'Todos Arquivados',
@@ -728,7 +731,8 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                                         ),
                                       );
                                     }),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),

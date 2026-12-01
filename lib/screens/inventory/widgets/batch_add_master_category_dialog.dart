@@ -692,28 +692,23 @@ class _BatchAddMasterCategoryDialogState
               ),
             ),
 
-            // Rodapé com Ações
+            // Rodapé com Ações Responsivo
             const Divider(height: 1, color: AppColors.border),
             Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_selectedProductIds.length} item(ns) selecionado(s)',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isNarrow = constraints.maxWidth < 480;
+                  final summaryText = Text(
+                    '${_selectedProductIds.length} item(ns) selecionado(s)',
+                    textAlign: isNarrow ? TextAlign.center : TextAlign.left,
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
                     ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancelar'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton(
+                  );
+                  final confirmButton = ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: actionColor,
                       foregroundColor: Colors.white,
@@ -729,9 +724,43 @@ class _BatchAddMasterCategoryDialogState
                             isAddMode
                                 ? 'Adicionar ao Setor ${targetCategory.name}'
                                 : 'Remover do Setor ${targetCategory.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
-                  ),
-                ],
+                  );
+
+                  if (isNarrow) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        summaryText,
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: const Text('Cancelar'),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(child: confirmButton),
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+
+                  return Row(
+                    children: [
+                      Expanded(child: summaryText),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Cancelar'),
+                      ),
+                      const SizedBox(width: 8),
+                      confirmButton,
+                    ],
+                  );
+                },
               ),
             ),
           ],

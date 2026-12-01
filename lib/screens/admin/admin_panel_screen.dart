@@ -359,6 +359,8 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
       );
     }
 
+    final isMobile = MediaQuery.of(context).size.width < 600;
+
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -372,15 +374,18 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
               child: const Icon(Icons.admin_panel_settings, color: AppColors.primary, size: 20),
             ),
             const SizedBox(width: 10),
-            Text(
-              'Painel do Administrador (Windows Desktop)',
-              style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700),
+            Expanded(
+              child: Text(
+                isMobile ? 'Painel do Administrador' : 'Painel do Administrador (Gestão Geral)',
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
             ),
           ],
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+        padding: EdgeInsets.all(isMobile ? 14 : 24),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 900),
@@ -402,7 +407,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Administrador & Desenvolvedor: Tomas Pereyra (tomibr20@gmail.com)',
+                          'Administrador & Arquiteto: Tomas Pereyra (tomibr20@gmail.com)',
                           style: GoogleFonts.inter(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -416,16 +421,17 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
                 // Card de Introdução
                 Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(isMobile ? 14 : 20),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: AppColors.border),
                   ),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(Icons.security, size: 36, color: AppColors.primary),
-                      const SizedBox(width: 16),
+                      Icon(Icons.security, size: isMobile ? 28 : 36, color: AppColors.primary),
+                      SizedBox(width: isMobile ? 12 : 16),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -433,7 +439,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                             Text(
                               'Gestão de PINs de Segurança para Retirada de Estoque',
                               style: GoogleFonts.inter(
-                                fontSize: 16,
+                                fontSize: isMobile ? 15 : 16,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -451,53 +457,58 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
 
-                // Card de Gestão de Categorias Mestres Industriais
+                // Card de Gestão de Categorias Mestres Industriais (Responsivo)
                 Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(isMobile ? 14 : 20),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(color: AppColors.border),
                   ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryContainer,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.dashboard_customize_outlined,
-                            color: AppColors.primary, size: 26),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Setores da Fábrica',
-                              style: GoogleFonts.inter(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textPrimary,
-                              ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final stackVertically = constraints.maxWidth < 520;
+                      final infoRow = Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryContainer,
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Adicione, edite ou remova setores da fábrica (ex: Preparação, Embalamento) com validação de PIN Mestre.',
-                              style: GoogleFonts.inter(
-                                fontSize: 13,
-                                color: AppColors.textSecondary,
-                              ),
+                            child: const Icon(Icons.dashboard_customize_outlined,
+                                color: AppColors.primary, size: 24),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Setores da Fábrica',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Adicione, edite ou remova setores da fábrica (ex: Preparação, Embalamento) com validação de PIN Mestre.',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      ElevatedButton.icon(
+                          ),
+                        ],
+                      );
+                      final actionButton = ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                         ),
@@ -507,15 +518,34 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                           style: GoogleFonts.inter(fontWeight: FontWeight.w700),
                         ),
                         onPressed: () => MasterCategoriesManageDialog.show(context),
-                      ),
-                    ],
+                      );
+
+                      if (stackVertically) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            infoRow,
+                            const SizedBox(height: 12),
+                            actionButton,
+                          ],
+                        );
+                      }
+
+                      return Row(
+                        children: [
+                          Expanded(child: infoRow),
+                          const SizedBox(width: 14),
+                          actionButton,
+                        ],
+                      );
+                    },
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
 
-                // Formulário de Cadastro de Novo PIN
+                // Formulário de Cadastro de Novo PIN (Responsivo)
                 Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(isMobile ? 14 : 20),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
@@ -529,90 +559,103 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                         style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 14),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: TextField(
-                              controller: _nameController,
-                              decoration: const InputDecoration(
-                                labelText: 'Nome do Operador ou Setor',
-                                hintText: 'Ex: Tomas (Supervisor), Roberto (Monitor), Linha SMD',
-                                prefixIcon: Icon(Icons.person_outline),
-                              ),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isCompact = constraints.maxWidth < 460;
+                          final nameField = TextField(
+                            controller: _nameController,
+                            decoration: const InputDecoration(
+                              labelText: 'Nome do Operador ou Setor',
+                              hintText: 'Ex: Tomas (Supervisor), Roberto (Monitor)',
+                              prefixIcon: Icon(Icons.person_outline),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            flex: 2,
-                            child: TextField(
-                              controller: _pinController,
-                              keyboardType: TextInputType.number,
-                              maxLength: 4,
-                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                              decoration: const InputDecoration(
-                                labelText: 'PIN (4 dígitos)',
-                                hintText: 'Ex: 4 dígitos',
-                                counterText: '',
-                                prefixIcon: Icon(Icons.pin_outlined),
-                              ),
+                          );
+                          final pinField = TextField(
+                            controller: _pinController,
+                            keyboardType: TextInputType.number,
+                            maxLength: 4,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                            decoration: const InputDecoration(
+                              labelText: 'PIN (4 dígitos)',
+                              hintText: 'Ex: 4 dígitos',
+                              counterText: '',
+                              prefixIcon: Icon(Icons.pin_outlined),
                             ),
-                          ),
-                        ],
+                          );
+                          if (isCompact) {
+                            return Column(
+                              children: [
+                                nameField,
+                                const SizedBox(height: 10),
+                                pinField,
+                              ],
+                            );
+                          }
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(flex: 3, child: nameField),
+                              const SizedBox(width: 12),
+                              Expanded(flex: 2, child: pinField),
+                            ],
+                          );
+                        },
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Text(
-                            'Autorização por Setor:',
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: StreamBuilder<List<MasterCategoryModel>>(
-                              stream: InventoryService.instance.streamMasterCategories(),
-                              builder: (context, snapshot) {
-                                final masterCats = snapshot.data ?? InventoryService.instance.masterCategories;
+                      const SizedBox(height: 14),
+                      Text(
+                        'Autorização por Setor:',
+                        style: GoogleFonts.inter(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      StreamBuilder<List<MasterCategoryModel>>(
+                        stream: InventoryService.instance.streamMasterCategories(),
+                        builder: (context, snapshot) {
+                          final masterCats = snapshot.data ?? InventoryService.instance.masterCategories;
 
-                                return Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    ChoiceChip(
-                                      avatar: const Icon(Icons.stars, size: 16, color: Color(0xFF7C3AED)),
-                                      label: const Text('Mestre (Acesso a Todos os Setores)'),
-                                      selected: _selectedMasterCategory == 'todas',
-                                      selectedColor: const Color(0xFFEDE9FE),
-                                      onSelected: (val) {
-                                        if (val) setState(() => _selectedMasterCategory = 'todas');
-                                      },
-                                    ),
-                                    ...masterCats.map((mc) {
-                                      final isSelected = _selectedMasterCategory == mc.id;
-                                      return ChoiceChip(
-                                        avatar: Icon(mc.icon, size: 16, color: isSelected ? mc.color : AppColors.textSecondary),
-                                        label: Text(mc.name),
-                                        selected: isSelected,
-                                        selectedColor: mc.color.withValues(alpha: 0.15),
-                                        onSelected: (val) {
-                                          if (val) setState(() => _selectedMasterCategory = mc.id);
-                                        },
-                                      );
-                                    }),
-                                  ],
+                          return Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ChoiceChip(
+                                avatar: const Icon(Icons.stars, size: 16, color: Color(0xFF7C3AED)),
+                                label: Text(
+                                  isMobile ? 'Mestre (Todos)' : 'Mestre (Acesso a Todos os Setores)',
+                                  style: GoogleFonts.inter(fontSize: 12),
+                                ),
+                                selected: _selectedMasterCategory == 'todas',
+                                selectedColor: const Color(0xFFEDE9FE),
+                                onSelected: (val) {
+                                  if (val) setState(() => _selectedMasterCategory = 'todas');
+                                },
+                              ),
+                              ...masterCats.map((mc) {
+                                final isSelected = _selectedMasterCategory == mc.id;
+                                return ChoiceChip(
+                                  avatar: Icon(mc.icon, size: 16, color: isSelected ? mc.color : AppColors.textSecondary),
+                                  label: Text(mc.name, style: GoogleFonts.inter(fontSize: 12)),
+                                  selected: isSelected,
+                                  selectedColor: mc.color.withValues(alpha: 0.15),
+                                  onSelected: (val) {
+                                    if (val) setState(() => _selectedMasterCategory = mc.id);
+                                  },
                                 );
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          ElevatedButton.icon(
+                              }),
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      Align(
+                        alignment: isMobile ? Alignment.center : Alignment.centerRight,
+                        child: SizedBox(
+                          width: isMobile ? double.infinity : null,
+                          child: ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
                             ),
                             icon: _isCreating
                                 ? const SizedBox(
@@ -628,7 +671,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                             ),
                             onPressed: _isCreating ? null : _handleCreatePin,
                           ),
-                        ],
+                        ),
                       ),
                       if (_errorMessage != null) ...[
                         const SizedBox(height: 10),
@@ -640,11 +683,11 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
 
-                // Lista de PINs Cadastrados
+                // Lista de PINs Cadastrados (Responsiva sem corte de badges)
                 Container(
-                  padding: const EdgeInsets.all(20),
+                  padding: EdgeInsets.all(isMobile ? 14 : 20),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
@@ -696,55 +739,87 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                 badgeBg = mc.color.withValues(alpha: 0.12);
                               }
 
-                              return ListTile(
-                                leading: CircleAvatar(
-                                  backgroundColor: badgeBg,
-                                  child: Icon(Icons.vpn_key, size: 18, color: badgeColor),
-                                ),
-                                title: Row(
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      p.name,
-                                      style: GoogleFonts.inter(
-                                          fontSize: 14, fontWeight: FontWeight.w700),
+                                    CircleAvatar(
+                                      radius: 18,
+                                      backgroundColor: badgeBg,
+                                      child: Icon(Icons.vpn_key, size: 17, color: badgeColor),
                                     ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: badgeBg,
-                                        borderRadius: BorderRadius.circular(6),
-                                        border: Border.all(color: badgeColor.withValues(alpha: 0.3)),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Wrap(
+                                            spacing: 8,
+                                            runSpacing: 4,
+                                            crossAxisAlignment: WrapCrossAlignment.center,
+                                            children: [
+                                              Text(
+                                                p.name,
+                                                style: GoogleFonts.inter(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 7, vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: badgeBg,
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                      color: badgeColor.withValues(alpha: 0.3)),
+                                                ),
+                                                child: Text(
+                                                  p.masterCategoryLabel,
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: badgeColor,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'PIN: ${p.pin} • Autorizado para modificações em: ${p.masterCategoryLabel}',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      child: Text(
-                                        p.masterCategoryLabel,
-                                        style: GoogleFonts.inter(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: badgeColor,
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: const EdgeInsets.all(6),
+                                          constraints: const BoxConstraints(),
+                                          icon: const Icon(Icons.edit_outlined,
+                                              size: 20, color: AppColors.primary),
+                                          tooltip: 'Editar nome, PIN ou setor',
+                                          onPressed: () => _openEditPinDialog(p),
                                         ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                subtitle: Text(
-                                  'PIN: ${p.pin} • Autorizado para modificações em: ${p.masterCategoryLabel}',
-                                  style: GoogleFonts.inter(
-                                      fontSize: 12, color: AppColors.textSecondary),
-                                ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    IconButton(
-                                      icon: const Icon(Icons.edit_outlined, color: AppColors.primary),
-                                      tooltip: 'Editar nome, PIN ou setor',
-                                      onPressed: () => _openEditPinDialog(p),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.delete_outline,
-                                          color: AppColors.stockZero),
-                                      tooltip: 'Revogar este PIN',
-                                      onPressed: () => _handleDeletePin(p),
+                                        const SizedBox(width: 4),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          padding: const EdgeInsets.all(6),
+                                          constraints: const BoxConstraints(),
+                                          icon: const Icon(Icons.delete_outline,
+                                              size: 20, color: AppColors.stockZero),
+                                          tooltip: 'Revogar este PIN',
+                                          onPressed: () => _handleDeletePin(p),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),

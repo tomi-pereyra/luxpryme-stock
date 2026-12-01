@@ -626,54 +626,56 @@ class _MasterCategoriesManageDialogState
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.of(context).size.width < 600;
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 680, maxHeight: 720),
         child: Padding(
-          padding: const EdgeInsets.all(22),
+          padding: EdgeInsets.all(isMobile ? 16 : 22),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               // Cabeçalho
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryContainer,
-                          borderRadius: BorderRadius.circular(10),
+                  Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.dashboard_customize_outlined,
+                        color: AppColors.primary, size: 22),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Setores da Fábrica',
+                          style: GoogleFonts.inter(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
                         ),
-                        child: const Icon(Icons.dashboard_customize_outlined,
-                            color: AppColors.primary, size: 24),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Setores da Fábrica',
-                            style: GoogleFonts.inter(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Setores estruturais de controle com autorização por PIN',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
                           ),
-                          Text(
-                            'Setores estruturais de controle com autorização por PIN',
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                   IconButton(
+                    visualDensity: VisualDensity.compact,
                     icon: const Icon(Icons.close),
                     onPressed: () => Navigator.pop(context),
                   ),
@@ -732,42 +734,43 @@ class _MasterCategoriesManageDialogState
                             final isOutros = mc.id == 'outros';
 
                             return Container(
-                              padding: const EdgeInsets.all(14),
+                              padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(color: AppColors.border),
                               ),
-                              child: Row(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  // Badge Colorida com Ícone
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: mc.color.withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Icon(mc.icon, color: mc.color, size: 24),
-                                  ),
-                                  const SizedBox(width: 14),
-
-                                  // Detalhes da Categoria Mestre
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      // Badge Colorida com Ícone
+                                      Container(
+                                        width: 40,
+                                        height: 40,
+                                        decoration: BoxDecoration(
+                                          color: mc.color.withValues(alpha: 0.12),
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        child: Icon(mc.icon, color: mc.color, size: 22),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
                                           children: [
                                             Text(
                                               mc.name,
                                               style: GoogleFonts.inter(
-                                                fontSize: 15,
+                                                fontSize: 14.5,
                                                 fontWeight: FontWeight.w700,
                                                 color: AppColors.textPrimary,
                                               ),
                                             ),
-                                            const SizedBox(width: 8),
                                             Container(
                                               padding: const EdgeInsets.symmetric(
                                                   horizontal: 6, vertical: 2),
@@ -784,8 +787,7 @@ class _MasterCategoriesManageDialogState
                                                 ),
                                               ),
                                             ),
-                                            if (mc.isSystemDefault) ...[
-                                              const SizedBox(width: 6),
+                                            if (mc.isSystemDefault)
                                               Container(
                                                 padding: const EdgeInsets.symmetric(
                                                     horizontal: 6, vertical: 2),
@@ -803,58 +805,63 @@ class _MasterCategoriesManageDialogState
                                                   ),
                                                 ),
                                               ),
-                                            ],
                                           ],
                                         ),
-                                        if (mc.description != null &&
-                                            mc.description!.isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            mc.description!,
-                                            style: GoogleFonts.inter(
-                                              fontSize: 12,
-                                              color: AppColors.textSecondary,
-                                            ),
-                                          ),
-                                        ],
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          children: [
-                                            const Icon(Icons.inventory_2_outlined,
-                                                size: 13, color: AppColors.textMuted),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              '$count produto(s) vinculados',
-                                              style: GoogleFonts.inter(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: AppColors.textMuted,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-
-                                  // Ações: Editar e Excluir
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        icon: const Icon(Icons.edit_outlined, size: 20),
-                                        tooltip: 'Modificar Setor (Requer PIN Mestre)',
-                                        onPressed: () => _openEditMasterCategoryDialog(mc),
                                       ),
-                                      if (!isOutros) ...[
-                                        IconButton(
-                                          icon: const Icon(Icons.delete_outline,
-                                              size: 20, color: AppColors.stockZero),
-                                          tooltip: 'Eliminar Setor (Requer PIN Mestre)',
-                                          onPressed: () =>
-                                              _handleDeleteMasterCategory(mc, count),
+                                      // Ações: Editar e Excluir
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            padding: const EdgeInsets.all(6),
+                                            constraints: const BoxConstraints(),
+                                            icon: const Icon(Icons.edit_outlined, size: 19),
+                                            tooltip: 'Modificar Setor (Requer PIN Mestre)',
+                                            onPressed: () => _openEditMasterCategoryDialog(mc),
+                                          ),
+                                          if (!isOutros) ...[
+                                            const SizedBox(width: 2),
+                                            IconButton(
+                                              visualDensity: VisualDensity.compact,
+                                              padding: const EdgeInsets.all(6),
+                                              constraints: const BoxConstraints(),
+                                              icon: const Icon(Icons.delete_outline,
+                                                  size: 19, color: AppColors.stockZero),
+                                              tooltip: 'Eliminar Setor (Requer PIN Mestre)',
+                                              onPressed: () =>
+                                                  _handleDeleteMasterCategory(mc, count),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                  if (mc.description != null &&
+                                      mc.description!.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      mc.description!,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 6),
+                                  Row(
+                                    children: [
+                                      const Icon(Icons.inventory_2_outlined,
+                                          size: 13, color: AppColors.textMuted),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '$count produto(s) vinculados',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: AppColors.textMuted,
                                         ),
-                                      ],
+                                      ),
                                     ],
                                   ),
                                 ],

@@ -918,28 +918,23 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
               ),
             ),
 
-            // Rodapé com Resumo e Botão de Confirmar
+            // Rodapé com Resumo e Botão de Confirmar (Responsivo)
             const Divider(height: 1, color: AppColors.border),
             Padding(
               padding: const EdgeInsets.all(14),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '$totalSelectedItems item(ns) • Total: ${ProductModel.formatQuantity(totalSelectedQuantity)} un/medida',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                      ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final isNarrow = constraints.maxWidth < 480;
+                  final summaryText = Text(
+                    '$totalSelectedItems item(ns) • Total: ${ProductModel.formatQuantity(totalSelectedQuantity)} un/medida',
+                    textAlign: isNarrow ? TextAlign.center : TextAlign.left,
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
                     ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Cancelar'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton.icon(
+                  );
+                  final confirmButton = ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: actionColor,
                       foregroundColor: Colors.white,
@@ -947,12 +942,46 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
                     icon: const Icon(Icons.add_shopping_cart, size: 18),
                     label: Text(
                       'Adicionar ao Carrinho',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.inter(fontWeight: FontWeight.w700),
                     ),
                     onPressed:
                         totalSelectedItems == 0 ? null : _handleConfirmAddToCart,
-                  ),
-                ],
+                  );
+
+                  if (isNarrow) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        summaryText,
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: () => Navigator.of(context).pop(),
+                              child: const Text('Cancelar'),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(child: confirmButton),
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+
+                  return Row(
+                    children: [
+                      Expanded(child: summaryText),
+                      TextButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('Cancelar'),
+                      ),
+                      const SizedBox(width: 8),
+                      confirmButton,
+                    ],
+                  );
+                },
               ),
             ),
           ],

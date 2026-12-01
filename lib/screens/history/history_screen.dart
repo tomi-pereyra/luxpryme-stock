@@ -1073,29 +1073,31 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
 
-              // Barra de Status e Botão de Gerar Relatório
+              // Barra de Status e Botão de Gerar Relatório (Responsiva)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: const BoxDecoration(
                   color: AppColors.background,
                   border: Border(bottom: BorderSide(color: AppColors.border)),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      displayItems.length == filteredList.length
-                          ? '${filteredList.length} movimentações encontradas'
-                          : '${filteredList.length} movimentações (${displayItems.length} registros agrupados)',
-                      style: GoogleFonts.inter(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textSecondary,
+                    Expanded(
+                      child: Text(
+                        displayItems.length == filteredList.length
+                            ? '${filteredList.length} movimentações encontradas'
+                            : '${filteredList.length} movimentações (${displayItems.length} agrupados)',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                         minimumSize: const Size(0, 32),
                       ),
                       icon: const Icon(Icons.assessment_outlined, size: 16),

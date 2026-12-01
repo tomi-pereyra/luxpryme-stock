@@ -327,7 +327,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isMobile = MediaQuery.of(context).size.width < 600;
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 580, maxHeight: 760),
@@ -335,7 +337,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
           children: [
             // Header
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 20, 20, 16),
+              padding: EdgeInsets.fromLTRB(isMobile ? 16 : 24, 16, 12, 12),
               child: Row(
                 children: [
                   Container(
@@ -373,7 +375,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
             // Form Body
             Expanded(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
+                padding: EdgeInsets.all(isMobile ? 16 : 24),
                 child: Form(
                   key: _formKey,
                   child: Column(
@@ -515,15 +517,20 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       const SizedBox(height: 18),
 
                       // Múltiplas Categorias (Sincronizadas em Tempo Real e Filtradas por Setor)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
                         children: [
                           Text(
                             'Categorias (Opcional / Múltiplas)',
                             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
                           ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               InkWell(
                                 onTap: () {
@@ -534,13 +541,12 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                 child: Text(
                                   _showAllSectorCategories ? 'Só deste setor' : 'Ver todas',
                                   style: GoogleFonts.inter(
-                                    fontSize: 11,
+                                    fontSize: 11.5,
                                     fontWeight: FontWeight.w600,
                                     color: AppColors.textSecondary,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 12),
                               InkWell(
                                 onTap: () async {
                                   final firstSector = _selectedMasterCategories.isNotEmpty
@@ -659,8 +665,11 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       const SizedBox(height: 16),
 
                       // Múltiplas Sub-categorias
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
                         children: [
                           Text(
                             'Sub-categorias (Pode marcar mais de uma)',
