@@ -112,10 +112,14 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
   SectorReportSortOrder _sortOrder = SectorReportSortOrder.byName;
   bool _isExporting = false;
   bool _isPrinting = false;
+  late final Stream<List<MasterCategoryModel>> _masterCategoriesStream;
+  late final Stream<List<ProductModel>> _productsStream;
 
   @override
   void initState() {
     super.initState();
+    _masterCategoriesStream = InventoryService.instance.streamMasterCategories();
+    _productsStream = InventoryService.instance.streamProducts();
     final masterCats = InventoryService.instance.masterCategories;
     if (widget.initialSectorId != 'todas' && widget.initialSectorId.trim().isNotEmpty) {
       _selectedSectorId = widget.initialSectorId;
@@ -343,13 +347,15 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<MasterCategoryModel>>(
-      stream: InventoryService.instance.streamMasterCategories(),
+      stream: _masterCategoriesStream,
+      initialData: InventoryService.instance.masterCategories,
       builder: (context, masterSnap) {
         final masterCats = masterSnap.data ?? InventoryService.instance.masterCategories;
         final sectorName = _getSectorDisplayName(masterCats);
 
         return StreamBuilder<List<ProductModel>>(
-          stream: InventoryService.instance.streamProducts(),
+          stream: _productsStream,
+          initialData: InventoryService.instance.currentProducts,
           builder: (context, prodSnap) {
             final allProducts = prodSnap.data ?? InventoryService.instance.currentProducts;
             final reportItems = SectorReportDialog.buildSortedReportProducts(

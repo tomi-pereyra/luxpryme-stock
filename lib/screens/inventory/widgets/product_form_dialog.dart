@@ -45,12 +45,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   bool _showAllSectorCategories = false;
   bool _isLoading = false;
   String? _errorMessage;
+  late final Stream<List<CategoryModel>> _categoriesStream;
 
   bool get isEditing => widget.productToEdit != null;
 
   @override
   void initState() {
     super.initState();
+    _categoriesStream = InventoryService.instance.streamCategories();
     final p = widget.productToEdit;
 
     _nameController = TextEditingController(text: p?.name ?? '');
@@ -576,7 +578,10 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       const SizedBox(height: 8),
 
                       StreamBuilder<List<CategoryModel>>(
-                        stream: InventoryService.instance.streamCategories(),
+                        stream: _categoriesStream,
+                        initialData: InventoryService.instance.currentCategories.isNotEmpty
+                            ? InventoryService.instance.currentCategories
+                            : widget.categories,
                         builder: (context, catSnap) {
                           final liveCats = catSnap.data ??
                               (InventoryService.instance.currentCategories.isNotEmpty

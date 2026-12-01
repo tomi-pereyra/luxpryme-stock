@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
-import '../../../data/models/master_category_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'add_to_cart_dialog.dart';
@@ -9,6 +8,7 @@ import 'duplicate_stock_dialog.dart';
 
 class ProductCard extends StatelessWidget {
   final ProductModel product;
+  final Map<String, String>? categoryNameMap;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onOpenCart;
@@ -19,6 +19,7 @@ class ProductCard extends StatelessWidget {
   const ProductCard({
     super.key,
     required this.product,
+    this.categoryNameMap,
     required this.onEdit,
     required this.onDelete,
     required this.onOpenCart,
@@ -106,7 +107,12 @@ class ProductCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final statusColor = _getStatusColor();
     final statusText = _getStatusText();
-    final categoryNames = product.categoryNames ?? [];
+    final List<String> categoryNames = product.categoryNames ??
+        (categoryNameMap != null
+            ? product.categoryIds
+                .map((cid) => categoryNameMap![cid] ?? 'Outros')
+                .toList()
+            : const []);
 
     return Card(
       elevation: 0,
@@ -154,15 +160,9 @@ class ProductCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                      // Badges de Categoria Mestre Dinâmicas
+                      // Badges de Categoria Mestre Dinâmicas (busca O(1) via cache)
                       ...product.masterCategories.map((mc) {
-                        final found = InventoryService.instance.masterCategories.firstWhere(
-                          (m) => m.id.toLowerCase() == mc.toLowerCase(),
-                          orElse: () => MasterCategoryModel(
-                            id: mc,
-                            name: mc.split('_').map((w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}').join(' '),
-                          ),
-                        );
+                        final found = InventoryService.instance.getMasterCategoryById(mc);
                         final c = found.color;
                         final bg = found.color.withValues(alpha: 0.12);
                         final lbl = found.name;
@@ -449,14 +449,10 @@ class ProductCard extends StatelessWidget {
                 spacing: 6,
                 runSpacing: 4,
                 children: product.splitStocks.map((stock) {
-                  final masterCats = InventoryService.instance.masterCategories;
                   final firstSec = stock.masterCategories.isNotEmpty
                       ? stock.masterCategories.first
                       : 'eletronica';
-                  final secModel = masterCats.firstWhere(
-                    (m) => m.id.toLowerCase() == firstSec.toLowerCase(),
-                    orElse: () => MasterCategoryModel(id: firstSec, name: firstSec),
-                  );
+                  final secModel = InventoryService.instance.getMasterCategoryById(firstSec);
                   final secLabel = stock.masterCategories
                       .map((id) => InventoryService.instance.getMasterCategoryName(id))
                       .join('/');

@@ -105,28 +105,62 @@ class InventoryService {
   List<MasterCategoryModel> get masterCategories =>
       List.unmodifiable(_masterCategories);
 
+  Map<String, MasterCategoryModel>? _masterCategoryByIdCache;
+
+  void _invalidateMasterCategoryCache() {
+    _masterCategoryByIdCache = null;
+  }
+
+  /// Busca O(1) de setor por ID (evita varredura linear em cada card da lista)
+  MasterCategoryModel getMasterCategoryById(String id) {
+    var cache = _masterCategoryByIdCache;
+    if (cache == null) {
+      cache = {for (final m in _masterCategories) m.id.toLowerCase(): m};
+      _masterCategoryByIdCache = cache;
+    }
+    final key = id.toLowerCase();
+    final found = cache[key];
+    if (found != null) return found;
+    return MasterCategoryModel(
+      id: id,
+      name: id
+          .split('_')
+          .map((w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}')
+          .join(' '),
+    );
+  }
+
+  /// Cria um Stream que entrega o valor em memória APENAS ao novo assinante (0ms)
+  /// sem disparar eventos no StreamController global (evita rebuilds em cascata ao abrir diálogos).
+  Stream<T> _streamWithInitial<T>(T Function() getCurrent, Stream<T> broadcast) {
+    return Stream<T>.multi((controller) {
+      controller.add(getCurrent());
+      final sub = broadcast.listen(
+        controller.add,
+        onError: controller.addError,
+      );
+      controller.onCancel = sub.cancel;
+    });
+  }
+
   List<ProductModel> get currentTrashProducts =>
       List.unmodifiable(_trashProducts);
 
   Stream<List<ProductModel>> streamTrashProducts() {
-    Timer.run(() {
-      if (!_trashStreamController.isClosed) {
-        _trashStreamController.add(List.unmodifiable(_trashProducts));
-      }
-    });
-    return _trashStreamController.stream;
+    return _streamWithInitial(
+      () => List.unmodifiable(_trashProducts),
+      _trashStreamController.stream,
+    );
   }
 
   List<StockConflictModel> get activeConflicts =>
       List.unmodifiable(_conflicts);
 
   Stream<List<StockConflictModel>> streamStockConflicts() {
-    Timer.run(() {
-      if (!_conflictsStreamController.isClosed) {
-        _conflictsStreamController.add(List.unmodifiable(_conflicts));
-      }
-    });
-    return _conflictsStreamController.stream;
+    return _streamWithInitial(
+      () => List.unmodifiable(_conflicts),
+      _conflictsStreamController.stream,
+    );
   }
 
   bool _isCacheLoaded = false;
@@ -365,6 +399,7 @@ class InventoryService {
   // ---------------------------------------------------------------------------
 
   RealtimeChannel? _categoriesRealtimeChannel;
+  bool _hasInitialCategoriesFetch = false;
 
   List<CategoryModel> get currentCategories => List.unmodifiable(_localCategories);
 
@@ -404,18 +439,18 @@ class InventoryService {
   }
 
   Stream<List<CategoryModel>> streamCategories() {
-    scheduleMicrotask(() {
-      if (!_categoriesStreamController.isClosed) {
-        _categoriesStreamController.add(List.unmodifiable(_localCategories));
-      }
-    });
-
     if (!_isLocalMode && _client != null) {
-      fetchCategories();
+      if (!_hasInitialCategoriesFetch) {
+        _hasInitialCategoriesFetch = true;
+        unawaited(fetchCategories());
+      }
       _subscribeCategoriesRealtime();
     }
 
-    return _categoriesStreamController.stream;
+    return _streamWithInitial(
+      () => List.unmodifiable(_localCategories),
+      _categoriesStreamController.stream,
+    );
   }
 
   void _subscribeCategoriesRealtime() {
@@ -941,25 +976,21 @@ class InventoryService {
   // ---------------------------------------------------------------------------
 
   RealtimeChannel? _masterCategoriesRealtimeChannel;
+  bool _hasInitialMasterCategoriesFetch = false;
 
   Stream<List<MasterCategoryModel>> streamMasterCategories() {
-    if (_isLocalMode || _client == null) {
-      scheduleMicrotask(() {
-        if (!_masterCategoriesStreamController.isClosed) {
-          _masterCategoriesStreamController.add(List.unmodifiable(_masterCategories));
-        }
-      });
-      return _masterCategoriesStreamController.stream;
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialMasterCategoriesFetch) {
+        _hasInitialMasterCategoriesFetch = true;
+        unawaited(fetchMasterCategories());
+      }
+      _subscribeMasterCategoriesRealtime();
     }
 
-    scheduleMicrotask(() {
-      if (!_masterCategoriesStreamController.isClosed) {
-        _masterCategoriesStreamController.add(List.unmodifiable(_masterCategories));
-      }
-    });
-    fetchMasterCategories();
-    _subscribeMasterCategoriesRealtime();
-    return _masterCategoriesStreamController.stream;
+    return _streamWithInitial(
+      () => List.unmodifiable(_masterCategories),
+      _masterCategoriesStreamController.stream,
+    );
   }
 
   Future<List<MasterCategoryModel>> fetchMasterCategories({bool throwOnError = false}) async {
@@ -988,6 +1019,7 @@ class InventoryService {
           }
         }
         _masterCategories = merged;
+        _invalidateMasterCategoryCache();
       }
       if (!_masterCategoriesStreamController.isClosed) {
         _masterCategoriesStreamController.add(List.unmodifiable(_masterCategories));
@@ -1031,11 +1063,7 @@ class InventoryService {
   }
 
   String getMasterCategoryName(String id) {
-    final found = _masterCategories.firstWhere(
-      (m) => m.id.toLowerCase() == id.toLowerCase(),
-      orElse: () => MasterCategoryModel(id: id, name: id),
-    );
-    return found.name;
+    return getMasterCategoryById(id).name;
   }
 
   Future<MasterCategoryModel> createMasterCategory({
@@ -1252,6 +1280,7 @@ class InventoryService {
   }
 
   void _saveMasterCategoriesLocal() {
+    _invalidateMasterCategoryCache();
     unawaited(LocalCacheService.instance.saveMasterCategories(_masterCategories));
     try {
       final list = _masterCategories.map((mc) => mc.toMap()).toList();
@@ -1264,6 +1293,7 @@ class InventoryService {
   // ---------------------------------------------------------------------------
 
   bool _isLoadingProducts = false;
+  bool _hasInitialProductsFetch = false;
   List<ProductModel> _allProducts = [];
   List<ProductModel> get currentProducts =>
       List.unmodifiable(_isLocalMode || _client == null ? _localProducts : (_allProducts.isNotEmpty ? _allProducts : _localProducts));
@@ -1277,23 +1307,18 @@ class InventoryService {
   RealtimeChannel? _productsRealtimeChannel;
 
   Stream<List<ProductModel>> streamProducts() {
-    if (_isLocalMode || _client == null) {
-      Timer.run(() => _productsStreamController.add(_localProducts));
-      return _productsStreamController.stream;
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialProductsFetch) {
+        _hasInitialProductsFetch = true;
+        unawaited(fetchProducts());
+      }
+      _subscribeProductsRealtime();
     }
 
-    // Se já temos produtos carregados na memória (do cache ou pré-carregados), emite imediatamente (0ms)
-    if (_allProducts.isNotEmpty) {
-      Timer.run(() => _productsStreamController.add(List.unmodifiable(_allProducts)));
-    }
-
-    // Sincroniza em segundo plano sem congelar a interface
-    fetchProducts();
-
-    // Inscreve no canal realtime para receber alterações incrementais
-    _subscribeProductsRealtime();
-
-    return _productsStreamController.stream;
+    return _streamWithInitial(
+      () => currentProducts,
+      _productsStreamController.stream,
+    );
   }
 
   bool _isFlushingQueue = false;
@@ -1698,8 +1723,8 @@ class InventoryService {
       _allProducts = loaded;
       _localProducts = loaded;
 
-      // 3. Salva no cache local em disco (para inicializações instantâneas)
-      await LocalCacheService.instance.saveProducts(_allProducts);
+      // 3. Salva no cache local em segundo plano sem travar a UI
+      LocalCacheService.instance.scheduleSaveProducts(_allProducts);
 
       // 4. Detecção de Conflitos: Verifica produtos com saldo negativo
       _detectAndHandleStockConflicts();
@@ -1972,7 +1997,7 @@ class InventoryService {
     if (!_productsStreamController.isClosed) {
       _productsStreamController.add(List.unmodifiable(_allProducts));
     }
-    await LocalCacheService.instance.saveProducts(_allProducts);
+    LocalCacheService.instance.scheduleSaveProducts(_allProducts);
 
     StockMovementModel? initialMovement;
     if (newProduct.quantity > 0) {
@@ -2145,7 +2170,7 @@ class InventoryService {
     if (allIdx != -1) {
       _allProducts[allIdx] = updated;
     }
-    await LocalCacheService.instance.saveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
+    LocalCacheService.instance.scheduleSaveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
     if (!_productsStreamController.isClosed) {
       _productsStreamController.add(List.unmodifiable(_allProducts.isNotEmpty ? _allProducts : _localProducts));
     }
@@ -2587,7 +2612,7 @@ class InventoryService {
     }
 
     await _recordMovement(movement);
-    await LocalCacheService.instance.saveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
+    LocalCacheService.instance.scheduleSaveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
 
     if (!_productsStreamController.isClosed) {
       _productsStreamController.add(List.unmodifiable(_allProducts.isNotEmpty ? _allProducts : _localProducts));
@@ -2802,7 +2827,7 @@ class InventoryService {
       await _recordMovement(movement);
     }
 
-    await LocalCacheService.instance.saveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
+    LocalCacheService.instance.scheduleSaveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
 
     if (!_productsStreamController.isClosed) {
       _productsStreamController.add(List.unmodifiable(_allProducts.isNotEmpty ? _allProducts : _localProducts));
@@ -2880,25 +2905,42 @@ class InventoryService {
     }
   }
 
+  StreamSubscription<List<Map<String, dynamic>>>? _pinsRealtimeSub;
+  bool _hasInitialPinsFetch = false;
+
   Stream<List<OperatorPinModel>> streamOperatorPins() {
-    if (_isLocalMode || _client == null) {
-      Timer.run(() => _pinsStreamController.add(List.unmodifiable(_localPins)));
-      return _pinsStreamController.stream;
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialPinsFetch) {
+        _hasInitialPinsFetch = true;
+        unawaited(fetchOperatorPins());
+      }
+      if (_pinsRealtimeSub == null) {
+        try {
+          _pinsRealtimeSub = _client!
+              .from('operator_pins')
+              .stream(primaryKey: ['id'])
+              .order('name', ascending: true)
+              .listen(
+                (records) {
+                  final list = records.map((e) => OperatorPinModel.fromMap(e)).toList();
+                  _localPins = list;
+                  LocalCacheService.instance.savePins(_localPins);
+                  if (!_pinsStreamController.isClosed) {
+                    _pinsStreamController.add(List.unmodifiable(_localPins));
+                  }
+                },
+                onError: (err) {
+                  debugPrint('Aviso no realtime de operator_pins: $err');
+                },
+              );
+        } catch (_) {}
+      }
     }
 
-    // Busca imediatamente via REST para popular o cache local
-    fetchOperatorPins();
-
-    return _client!
-        .from('operator_pins')
-        .stream(primaryKey: ['id'])
-        .order('name', ascending: true)
-        .map((records) {
-          final list = records.map((e) => OperatorPinModel.fromMap(e)).toList();
-          _localPins = list;
-          LocalCacheService.instance.savePins(_localPins);
-          return list;
-        });
+    return _streamWithInitial(
+      () => List.unmodifiable(_localPins),
+      _pinsStreamController.stream,
+    );
   }
 
   Future<void> createOperatorPin({
@@ -3445,43 +3487,50 @@ class InventoryService {
     }
   }
 
+  StreamSubscription<List<Map<String, dynamic>>>? _movementsRealtimeSub;
+  bool _hasInitialMovementsFetch = false;
+
   Stream<List<StockMovementModel>> streamMovements() {
-    if (_isLocalMode || _client == null) {
-      Timer.run(() => _movementsStreamController.add(List.unmodifiable(_localMovements)));
-      return _movementsStreamController.stream;
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialMovementsFetch) {
+        _hasInitialMovementsFetch = true;
+        unawaited(fetchMovements());
+      }
+
+      // Inicia listener realtime apenas UMA vez (evita vazar conexões a cada rebuild)
+      if (_movementsRealtimeSub == null) {
+        try {
+          _movementsRealtimeSub = _client!
+              .from('stock_movements')
+              .stream(primaryKey: ['id'])
+              .order('created_at', ascending: false)
+              .listen(
+                (records) {
+                  final list = records.map((e) => StockMovementModel.fromMap(e)).toList();
+                  final serverIds = list.map((m) => m.id).toSet();
+                  for (final local in _localMovements) {
+                    if (!serverIds.contains(local.id)) {
+                      list.insert(0, local);
+                    }
+                  }
+                  _localMovements = list;
+                  if (!_movementsStreamController.isClosed) {
+                    _movementsStreamController.add(List.unmodifiable(_localMovements));
+                  }
+                },
+                onError: (err) {
+                  debugPrint('Aviso no stream realtime de stock_movements: $err (fallback ativo)');
+                },
+              );
+        } catch (e) {
+          debugPrint('Erro ao iniciar realtime de stock_movements: $e');
+        }
+      }
     }
 
-    // Busca via REST imediatamente para carregar dados mesmo se o realtime não estiver ativo
-    fetchMovements();
-
-    // Inicia listener realtime para sincronização contínua com outros dispositivos
-    try {
-      _client!
-          .from('stock_movements')
-          .stream(primaryKey: ['id'])
-          .order('created_at', ascending: false)
-          .listen(
-            (records) {
-              final list = records.map((e) => StockMovementModel.fromMap(e)).toList();
-              final serverIds = list.map((m) => m.id).toSet();
-              for (final local in _localMovements) {
-                if (!serverIds.contains(local.id)) {
-                  list.insert(0, local);
-                }
-              }
-              _localMovements = list;
-              if (!_movementsStreamController.isClosed) {
-                _movementsStreamController.add(List.unmodifiable(_localMovements));
-              }
-            },
-            onError: (err) {
-              debugPrint('Aviso no stream realtime de stock_movements: $err (fallback ativo)');
-            },
-          );
-    } catch (e) {
-      debugPrint('Erro ao iniciar realtime de stock_movements: $e');
-    }
-
-    return _movementsStreamController.stream;
+    return _streamWithInitial(
+      () => List.unmodifiable(_localMovements),
+      _movementsStreamController.stream,
+    );
   }
 }

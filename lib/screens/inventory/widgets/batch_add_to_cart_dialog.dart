@@ -58,10 +58,12 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
   String _activeFilterQuery = '';
   bool _isFilterPreservedAfterSelection = false;
   String? _errorMessage;
+  late final Stream<List<ProductModel>> _productsStream;
 
   @override
   void initState() {
     super.initState();
+    _productsStream = InventoryService.instance.streamProducts();
     _selectedSectorId = widget.initialSectorId.trim().isEmpty
         ? 'todas'
         : widget.initialSectorId.toLowerCase();
@@ -601,7 +603,8 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
             // Lista de Produtos com Campo de Quantidade à Direita
             Expanded(
               child: StreamBuilder<List<ProductModel>>(
-                stream: InventoryService.instance.streamProducts(),
+                stream: _productsStream,
+                initialData: InventoryService.instance.currentProducts,
                 builder: (context, snapshot) {
                   final allProducts = (snapshot.data ??
                           InventoryService.instance.currentProducts)

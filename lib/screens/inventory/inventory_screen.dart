@@ -63,11 +63,40 @@ class _InventoryScreenState extends State<InventoryScreen> {
   bool _isMobileSearchActive = false;
   bool _isSyncing = false;
 
+  // Streams estáveis criados uma única vez em initState (evita recriar subscriptions a cada setState)
+  late final Stream<List<CategoryModel>> _categoriesStream;
+  late final Stream<List<ProductModel>> _productsStream;
+  late final Stream<List<MasterCategoryModel>> _masterCategoriesStream;
+  late final Stream<List<StockConflictModel>> _conflictsStream;
+  late final Stream<List<ProductModel>> _trashStream;
+
+  // Cache / Memoização de processamento dos 5.400+ produtos (0ms em rebuilds sem mudança de filtro/dados)
+  List<ProductModel>? _memoAllStreamProducts;
+  List<ProductModel> _memoRawProducts = const [];
+  List<ProductModel> _memoConsolidatedAll = const [];
+  Map<String, int> _memoSectorCounts = const {};
+
+  List<CategoryModel>? _memoCategories;
+  String? _memoFilterSector;
+  String? _memoFilterCategoryId;
+  String? _memoFilterSubcategory;
+  String? _memoFilterSearch;
+  SortOption? _memoFilterSort;
+  int _memoCustomSubcatsLen = 0;
+  List<CategoryModel> _memoSectorCategories = const [];
+  List<ProductModel> _memoFilteredProducts = const [];
+  List<String> _memoAvailableSubcategories = const [];
+
   bool get isWindowsDesktop => defaultTargetPlatform == TargetPlatform.windows;
 
   @override
   void initState() {
     super.initState();
+    _categoriesStream = InventoryService.instance.streamCategories();
+    _productsStream = InventoryService.instance.streamProducts();
+    _masterCategoriesStream = InventoryService.instance.streamMasterCategories();
+    _conflictsStream = InventoryService.instance.streamStockConflicts();
+    _trashStream = InventoryService.instance.streamTrashProducts();
     _searchController.addListener(_onSearchChanged);
   }
 
@@ -561,26 +590,78 @@ class _InventoryScreenState extends State<InventoryScreen> {
     return list;
   }
 
+  /// Atualiza cache base de produtos ativos, lista consolidada de "Todas" e contagem de cada setor em 1 única passada O(N)
+  void _ensureBaseProductCache(List<ProductModel> allStreamProducts) {
+    if (identical(_memoAllStreamProducts, allStreamProducts)) return;
+    _memoAllStreamProducts = allStreamProducts;
+
+    final active = <ProductModel>[];
+    final sectorCounts = <String, int>{};
+
+    for (final p in allStreamProducts) {
+      if (p.isArchived) continue;
+      active.add(p);
+      for (final mc in p.masterCategories) {
+        sectorCounts[mc] = (sectorCounts[mc] ?? 0) + 1;
+      }
+    }
+
+    _memoRawProducts = active;
+    _memoSectorCounts = sectorCounts;
+    _memoConsolidatedAll = ProductModel.consolidateForAllSectorsView(active);
+    // Invalida cache derivado
+    _memoFilterSector = null;
+  }
+
+  /// Memoiza categorias do setor, produtos filtrados/ordenados e subcategorias (só recalcula quando algo realmente muda)
+  void _ensureFilteredCache(
+    List<ProductModel> allStreamProducts,
+    List<CategoryModel> categories,
+    Map<String, String> categoryMap,
+  ) {
+    _ensureBaseProductCache(allStreamProducts);
+
+    final sameInputs = identical(_memoCategories, categories) &&
+        _memoFilterSector == _selectedMasterCategory &&
+        _memoFilterCategoryId == _selectedCategoryId &&
+        _memoFilterSubcategory == _selectedSubcategory &&
+        _memoFilterSearch == _searchQuery &&
+        _memoFilterSort == _selectedSort &&
+        _memoCustomSubcatsLen == _customSubcategories.length;
+
+    if (sameInputs) return;
+
+    _memoCategories = categories;
+    _memoFilterSector = _selectedMasterCategory;
+    _memoFilterCategoryId = _selectedCategoryId;
+    _memoFilterSubcategory = _selectedSubcategory;
+    _memoFilterSearch = _searchQuery;
+    _memoFilterSort = _selectedSort;
+    _memoCustomSubcatsLen = _customSubcategories.length;
+
+    _memoSectorCategories = InventoryService.instance.getCategoriesForSector(
+      _selectedMasterCategory,
+      allCategories: categories,
+      products: allStreamProducts,
+      onlyArchived: false,
+    );
+    _memoFilteredProducts = _filterAndSortProducts(_memoRawProducts, categoryMap);
+    _memoAvailableSubcategories = _getAvailableSubcategories(_memoSectorCategories, _memoRawProducts);
+  }
+
   List<ProductModel> _filterAndSortProducts(
     List<ProductModel> rawProducts,
     Map<String, String> categoryNameMap,
   ) {
-    var list = rawProducts.map((p) {
-      // Resolve os nomes de todas as categorias do produto
-      final catNames = p.categoryIds
-          .map((cid) => categoryNameMap[cid] ?? 'Outros')
-          .toList();
-      return p.copyWith(categoryNames: catNames);
-    }).toList();
-
-    // 0. Filtro por Categoria Mestre (Eletrônica / Produção / Outros / Todas)
+    // 0. Filtro por Categoria Mestre (Eletrônica / Produção / Outros / Todas) — SEM copyWith em 5.400 itens!
+    List<ProductModel> list;
     if (_selectedMasterCategory != 'todas') {
-      list = list
+      list = rawProducts
           .where((p) => p.masterCategories.contains(_selectedMasterCategory))
           .toList();
     } else {
-      // Na aba "Todas", consolida estoques separados do mesmo produto somando suas quantidades
-      list = ProductModel.consolidateForAllSectorsView(list);
+      // Reusa a lista consolidada já memoizada (0ms)
+      list = List<ProductModel>.from(_memoConsolidatedAll);
     }
 
     // 1. Filtro por Categoria (Suporta múltiplas categorias por produto)
@@ -622,15 +703,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
       );
     }
 
-    // 4. Ordenação Padrão (quando não há texto na barra de busca)
+    // 4. Ordenação Padrão com pré-cálculo de chaves minúsculas (evita ~65.000 chamadas a toLowerCase)
     switch (_selectedSort) {
       case SortOption.relevance:
       case SortOption.nameAsc:
-        list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-        break;
+        final keyed = list.map((p) => (p, p.name.toLowerCase())).toList()
+          ..sort((a, b) => a.$2.compareTo(b.$2));
+        return keyed.map((e) => e.$1).toList();
       case SortOption.nameDesc:
-        list.sort((a, b) => b.name.toLowerCase().compareTo(a.name.toLowerCase()));
-        break;
+        final keyed = list.map((p) => (p, p.name.toLowerCase())).toList()
+          ..sort((a, b) => b.$2.compareTo(a.$2));
+        return keyed.map((e) => e.$1).toList();
       case SortOption.quantityAsc:
         list.sort((a, b) => a.quantity.compareTo(b.quantity));
         break;
@@ -1376,7 +1459,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final isMobile = MediaQuery.of(context).size.width < 700;
 
     return StreamBuilder<List<CategoryModel>>(
-      stream: InventoryService.instance.streamCategories(),
+      stream: _categoriesStream,
+      initialData: InventoryService.instance.currentCategories,
       builder: (context, catSnapshot) {
         final categories = catSnapshot.data ?? [];
         final categoryMap = {for (var c in categories) c.id: c.name};
@@ -1545,7 +1629,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
                       // Botão Lixeira de Produtos com Badge
                       StreamBuilder<List<ProductModel>>(
-                        stream: InventoryService.instance.streamTrashProducts(),
+                        stream: _trashStream,
+                        initialData: InventoryService.instance.currentTrashProducts,
                         builder: (context, snapshot) {
                           final count = snapshot.data?.length ?? 0;
                           return Stack(
@@ -1741,19 +1826,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   ],
                 ),
           body: StreamBuilder<List<ProductModel>>(
-            stream: InventoryService.instance.streamProducts(),
+            stream: _productsStream,
+            initialData: InventoryService.instance.currentProducts,
             builder: (context, prodSnapshot) {
-              final allStreamProducts = prodSnapshot.data ?? [];
-              // Estoque principal mostra apenas produtos ativos (não arquivados)
-              final rawProducts = allStreamProducts.where((p) => !p.isArchived).toList();
-
-              // Filtra categorias exibidas no menu para apenas aquelas cadastradas no setor selecionado
-              final sectorCategories = InventoryService.instance.getCategoriesForSector(
-                _selectedMasterCategory,
-                allCategories: categories,
-                products: allStreamProducts,
-                onlyArchived: false,
-              );
+              final allStreamProducts = prodSnapshot.data ?? InventoryService.instance.currentProducts;
+              _ensureFilteredCache(allStreamProducts, categories, categoryMap);
+              final rawProducts = _memoRawProducts;
+              final sectorCategories = _memoSectorCategories;
 
               if (_selectedCategoryId != null &&
                   !sectorCategories.any((c) => c.id == _selectedCategoryId)) {
@@ -1767,16 +1846,15 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 });
               }
 
-              final filteredProducts =
-                  _filterAndSortProducts(rawProducts, categoryMap);
-              final availableSubcategories =
-                  _getAvailableSubcategories(sectorCategories, rawProducts);
+              final filteredProducts = _memoFilteredProducts;
+              final availableSubcategories = _memoAvailableSubcategories;
 
               return Column(
                 children: [
                   // Banner de Alerta para Conflitos de Estoque (Saldo Negativo)
                   StreamBuilder<List<StockConflictModel>>(
-                    stream: InventoryService.instance.streamStockConflicts(),
+                    stream: _conflictsStream,
+                    initialData: InventoryService.instance.activeConflicts,
                     builder: (context, conflictSnapshot) {
                       final conflicts =
                           conflictSnapshot.data ?? InventoryService.instance.activeConflicts;
@@ -1841,7 +1919,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
               // Barra de Seleção de Categoria Mestre Dinâmica
               StreamBuilder<List<MasterCategoryModel>>(
-                stream: InventoryService.instance.streamMasterCategories(),
+                stream: _masterCategoriesStream,
+                initialData: InventoryService.instance.masterCategories,
                 builder: (context, masterSnapshot) {
                   final masterCats = masterSnapshot.data ?? InventoryService.instance.masterCategories;
 
@@ -1861,7 +1940,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   'todas',
                                   'Todas',
                                   Icons.dashboard_outlined,
-                                  ProductModel.consolidateForAllSectorsView(rawProducts).length,
+                                  _memoConsolidatedAll.length,
                                   onLongPress: isMobile
                                       ? () => _showSubcategoriesBottomSheet(
                                             categories,
@@ -1873,9 +1952,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                 ),
                                 const SizedBox(width: 8),
                                 ...masterCats.map((mc) {
-                                  final count = rawProducts
-                                      .where((p) => p.masterCategories.contains(mc.id))
-                                      .length;
+                                  final count = _memoSectorCounts[mc.id] ?? 0;
                                   return Padding(
                                     padding: const EdgeInsets.only(right: 8),
                                     child: _buildMasterCategoryChip(
@@ -2252,17 +2329,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   itemCount: filteredProducts.length,
                                   itemBuilder: (context, index) {
                                     final product = filteredProducts[index];
-                                    return ProductCard(
-                                      product: product,
-                                      onEdit: () => _openEditProductDialog(
-                                          product, categories),
-                                      onDelete: () =>
-                                          _handleDeleteProduct(product),
-                                      onOpenCart: _openCartModal,
-                                      onMoveMasterCategory: () =>
-                                          _openMoveMasterCategoryDialog(product),
-                                      onArchiveToggle: () =>
-                                          _handleArchiveProduct(product),
+                                    return RepaintBoundary(
+                                      child: ProductCard(
+                                        product: product,
+                                        categoryNameMap: categoryMap,
+                                        onEdit: () => _openEditProductDialog(
+                                            product, categories),
+                                        onDelete: () =>
+                                            _handleDeleteProduct(product),
+                                        onOpenCart: _openCartModal,
+                                        onMoveMasterCategory: () =>
+                                            _openMoveMasterCategoryDialog(product),
+                                        onArchiveToggle: () =>
+                                            _handleArchiveProduct(product),
+                                      ),
                                     );
                                   },
                                 );
@@ -2274,19 +2354,22 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                 itemCount: filteredProducts.length,
                                 itemBuilder: (context, index) {
                                   final product = filteredProducts[index];
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 12),
-                                    child: ProductCard(
-                                      product: product,
-                                      onEdit: () => _openEditProductDialog(
-                                          product, categories),
-                                      onDelete: () =>
-                                          _handleDeleteProduct(product),
-                                      onOpenCart: _openCartModal,
-                                      onMoveMasterCategory: () =>
-                                          _openMoveMasterCategoryDialog(product),
-                                      onArchiveToggle: () =>
-                                          _handleArchiveProduct(product),
+                                  return RepaintBoundary(
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(bottom: 12),
+                                      child: ProductCard(
+                                        product: product,
+                                        categoryNameMap: categoryMap,
+                                        onEdit: () => _openEditProductDialog(
+                                            product, categories),
+                                        onDelete: () =>
+                                            _handleDeleteProduct(product),
+                                        onOpenCart: _openCartModal,
+                                        onMoveMasterCategory: () =>
+                                            _openMoveMasterCategoryDialog(product),
+                                        onArchiveToggle: () =>
+                                            _handleArchiveProduct(product),
+                                      ),
                                     ),
                                   );
                                 },

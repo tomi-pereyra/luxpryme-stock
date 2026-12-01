@@ -129,15 +129,23 @@ class ProductModel {
   /// Indica se este card representa a consolidação (soma) de múltiplos estoques separados do mesmo produto na aba "Todas"
   bool get hasSeparateSectorStocks => splitStocks.length > 1;
 
+  static final Expando<String> _groupKeyCache = Expando<String>('productGroupKey');
+
   /// Chave canônica para identificar diferentes estoques do mesmo produto (mesmo Código Interno + Nome normalizado)
   String get productGroupKey {
+    final cached = _groupKeyCache[this];
+    if (cached != null) return cached;
     final normName = normalizeSearchText(name);
     final normIntCode = normalizeSearchText(internalCode ?? code ?? '');
+    final String key;
     if (normIntCode.isNotEmpty) {
-      return 'code:$normIntCode|name:$normName';
+      key = 'code:$normIntCode|name:$normName';
+    } else {
+      final normMfg = normalizeSearchText(manufacturerCode ?? '');
+      key = 'name:$normName|mfg:$normMfg';
     }
-    final normMfg = normalizeSearchText(manufacturerCode ?? '');
-    return 'name:$normName|mfg:$normMfg';
+    _groupKeyCache[this] = key;
+    return key;
   }
 
   /// Consolida estoques separados do mesmo produto em um único item com a soma das quantidades (usado na aba "Todas")
@@ -273,16 +281,34 @@ class ProductModel {
   bool get isProducao => masterCategories.contains('producao');
   bool get isOutros => masterCategories.contains('outros');
 
-  /// Normaliza textos para busca, convertendo para minúsculas e removendo acentos
+  static final RegExp _reA = RegExp(r'[áàãâä]');
+  static final RegExp _reE = RegExp(r'[éèêë]');
+  static final RegExp _reI = RegExp(r'[íìîï]');
+  static final RegExp _reO = RegExp(r'[óòõôö]');
+  static final RegExp _reU = RegExp(r'[úùûü]');
+  static final RegExp _reC = RegExp(r'[ç]');
+  static final RegExp _reN = RegExp(r'[ñ]');
+
+  /// Normaliza textos para busca, convertendo para minúsculas e removendo acentos (com fast-path ASCII O(N))
   static String normalizeSearchText(String text) {
+    if (text.isEmpty) return '';
     var s = text.toLowerCase().trim();
-    s = s.replaceAll(RegExp(r'[áàãâä]'), 'a');
-    s = s.replaceAll(RegExp(r'[éèêë]'), 'e');
-    s = s.replaceAll(RegExp(r'[íìîï]'), 'i');
-    s = s.replaceAll(RegExp(r'[óòõôö]'), 'o');
-    s = s.replaceAll(RegExp(r'[úùûü]'), 'u');
-    s = s.replaceAll(RegExp(r'[ç]'), 'c');
-    s = s.replaceAll(RegExp(r'[ñ]'), 'n');
+    bool hasNonAscii = false;
+    for (int i = 0; i < s.length; i++) {
+      if (s.codeUnitAt(i) >= 128) {
+        hasNonAscii = true;
+        break;
+      }
+    }
+    if (!hasNonAscii) return s;
+
+    s = s.replaceAll(_reA, 'a');
+    s = s.replaceAll(_reE, 'e');
+    s = s.replaceAll(_reI, 'i');
+    s = s.replaceAll(_reO, 'o');
+    s = s.replaceAll(_reU, 'u');
+    s = s.replaceAll(_reC, 'c');
+    s = s.replaceAll(_reN, 'n');
     return s;
   }
 

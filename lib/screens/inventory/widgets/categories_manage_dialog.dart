@@ -27,6 +27,8 @@ class _CategoriesManageDialogState extends State<CategoriesManageDialog> {
   late bool _filterByCurrentSector;
   bool _isCreating = false;
   String? _errorMessage;
+  late final Stream<List<ProductModel>> _productsStream;
+  late final Stream<List<CategoryModel>> _categoriesStream;
 
   bool get _hasSpecificSector =>
       widget.initialSectorId != null &&
@@ -36,6 +38,8 @@ class _CategoriesManageDialogState extends State<CategoriesManageDialog> {
   @override
   void initState() {
     super.initState();
+    _productsStream = InventoryService.instance.streamProducts();
+    _categoriesStream = InventoryService.instance.streamCategories();
     _filterByCurrentSector = _hasSpecificSector;
     if (_hasSpecificSector) {
       _selectedNewSectors = {widget.initialSectorId!.toLowerCase()};
@@ -512,12 +516,14 @@ class _CategoriesManageDialogState extends State<CategoriesManageDialog> {
               // Lista em tempo real das categorias
               Expanded(
                 child: StreamBuilder<List<ProductModel>>(
-                  stream: InventoryService.instance.streamProducts(),
+                  stream: _productsStream,
+                  initialData: InventoryService.instance.currentProducts,
                   builder: (context, prodSnap) {
                     final allProducts = prodSnap.data ?? InventoryService.instance.currentProducts;
 
                     return StreamBuilder<List<CategoryModel>>(
-                      stream: InventoryService.instance.streamCategories(),
+                      stream: _categoriesStream,
+                      initialData: InventoryService.instance.currentCategories,
                       builder: (context, snapshot) {
                         final allCategories = snapshot.data ?? InventoryService.instance.currentCategories;
                         final categories = (_filterByCurrentSector && _hasSpecificSector)

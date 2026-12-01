@@ -56,12 +56,14 @@ class _BatchAddMasterCategoryDialogState
   bool _createSeparateStock = true; // Padrão: Duplicar estoque (criar estoque separado neste setor)
   bool _isSaving = false;
   String? _errorMessage;
+  late final Stream<List<ProductModel>> _productsStream;
 
   bool get isAddMode => widget.mode == BatchItemMode.add;
 
   @override
   void initState() {
     super.initState();
+    _productsStream = InventoryService.instance.streamProducts();
     final validCategories = widget.masterCategories
         .where((mc) => mc.id.toLowerCase() != 'todas')
         .toList();
@@ -549,7 +551,8 @@ class _BatchAddMasterCategoryDialogState
             // Lista de Produtos
             Expanded(
               child: StreamBuilder<List<ProductModel>>(
-                stream: InventoryService.instance.streamProducts(),
+                stream: _productsStream,
+                initialData: InventoryService.instance.currentProducts,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting &&
                       !snapshot.hasData) {

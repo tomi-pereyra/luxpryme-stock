@@ -42,10 +42,16 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
   SortOption _selectedSort = SortOption.nameAsc;
   bool _isMobileSearchActive = false;
   bool _isSyncing = false;
+  late final Stream<List<CategoryModel>> _categoriesStream;
+  late final Stream<List<ProductModel>> _productsStream;
+  late final Stream<List<MasterCategoryModel>> _masterCategoriesStream;
 
   @override
   void initState() {
     super.initState();
+    _categoriesStream = InventoryService.instance.streamCategories();
+    _productsStream = InventoryService.instance.streamProducts();
+    _masterCategoriesStream = InventoryService.instance.streamMasterCategories();
     _selectedMasterCategory = widget.initialSectorId;
     _searchController.addListener(_onSearchChanged);
   }
@@ -514,7 +520,8 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
     final isMobile = MediaQuery.of(context).size.width < 700;
 
     return StreamBuilder<List<CategoryModel>>(
-      stream: InventoryService.instance.streamCategories(),
+      stream: _categoriesStream,
+      initialData: InventoryService.instance.currentCategories,
       builder: (context, catSnap) {
         final categories = catSnap.data ?? InventoryService.instance.currentCategories;
         final categoryMap = {for (final c in categories) c.id: c.name};
@@ -656,7 +663,8 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                   ],
                 ),
           body: StreamBuilder<List<ProductModel>>(
-            stream: InventoryService.instance.streamProducts(),
+            stream: _productsStream,
+            initialData: InventoryService.instance.currentProducts,
             builder: (context, prodSnap) {
               final allProducts = prodSnap.data ?? InventoryService.instance.currentProducts;
               final archivedProducts = allProducts.where((p) => p.isArchived).toList();
@@ -689,7 +697,8 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                 children: [
                   // Barra de Setores dos Arquivados
                   StreamBuilder<List<MasterCategoryModel>>(
-                    stream: InventoryService.instance.streamMasterCategories(),
+                    stream: _masterCategoriesStream,
+                    initialData: InventoryService.instance.masterCategories,
                     builder: (context, masterSnap) {
                       final masterCats = masterSnap.data ?? InventoryService.instance.masterCategories;
 

@@ -58,10 +58,14 @@ class _BatchChangeCategoryDialogState extends State<BatchChangeCategoryDialog> {
   bool _isFilterPreservedAfterSelection = false;
   bool _isSaving = false;
   String? _errorMessage;
+  late final Stream<List<ProductModel>> _productsStream;
+  late final Stream<List<CategoryModel>> _categoriesStream;
 
   @override
   void initState() {
     super.initState();
+    _productsStream = InventoryService.instance.streamProducts();
+    _categoriesStream = InventoryService.instance.streamCategories();
     _sourceCategoryId = widget.initialSourceCategoryId;
     _searchController.addListener(_onSearchInputChanged);
   }
@@ -193,7 +197,8 @@ class _BatchChangeCategoryDialogState extends State<BatchChangeCategoryDialog> {
         sectorId.trim().isNotEmpty && sectorId.toLowerCase() != 'todas';
 
     return StreamBuilder<List<ProductModel>>(
-      stream: InventoryService.instance.streamProducts(),
+      stream: _productsStream,
+      initialData: InventoryService.instance.currentProducts,
       builder: (context, prodSnap) {
         final allStreamProducts =
             prodSnap.data ?? InventoryService.instance.currentProducts;
@@ -202,7 +207,8 @@ class _BatchChangeCategoryDialogState extends State<BatchChangeCategoryDialog> {
             .toList();
 
         return StreamBuilder<List<CategoryModel>>(
-          stream: InventoryService.instance.streamCategories(),
+          stream: _categoriesStream,
+          initialData: InventoryService.instance.currentCategories,
           builder: (context, catSnap) {
             final allCategories =
                 catSnap.data ?? InventoryService.instance.currentCategories;

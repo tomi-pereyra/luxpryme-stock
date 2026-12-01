@@ -108,6 +108,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   HistorySourceFilter _selectedSourceFilter = HistorySourceFilter.all;
   HistorySortOrder _selectedSortOrder = HistorySortOrder.recentFirst;
   final Set<String> _expandedGroupKeys = {};
+  late final Stream<List<StockMovementModel>> _movementsStream;
 
   List<HistoryItemEntry> _groupMovementsForDisplay(List<StockMovementModel> movements) {
     if (movements.isEmpty) return [];
@@ -167,6 +168,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
+    _movementsStream = InventoryService.instance.streamMovements();
     _itemSearchController.addListener(_onSearchChanged);
   }
 
@@ -685,7 +687,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ],
       ),
       body: StreamBuilder<List<StockMovementModel>>(
-        stream: InventoryService.instance.streamMovements(),
+        stream: _movementsStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());

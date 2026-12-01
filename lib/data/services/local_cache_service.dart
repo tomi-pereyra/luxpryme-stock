@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import '../../core/utils/platform_io.dart';
@@ -8,18 +9,41 @@ import '../models/product_model.dart';
 import '../models/stock_conflict_model.dart';
 import '../models/stock_movement_model.dart';
 
+String _encodeJsonInIsolate(List<Map<String, dynamic>> list) {
+  return jsonEncode(list);
+}
+
 class LocalCacheService {
   static final LocalCacheService instance = LocalCacheService._();
   LocalCacheService._();
+
+  Timer? _productsSaveDebounce;
+  List<ProductModel>? _pendingProductsToSave;
 
   // ---------------------------------------------------------------------------
   // PRODUTOS
   // ---------------------------------------------------------------------------
 
+  /// Agenda gravação em segundo plano com debounce (0ms de impacto na UI ao clicar +1 / editar)
+  void scheduleSaveProducts(List<ProductModel> products) {
+    _pendingProductsToSave = List<ProductModel>.from(products);
+    _productsSaveDebounce?.cancel();
+    _productsSaveDebounce = Timer(const Duration(milliseconds: 600), () {
+      final toSave = _pendingProductsToSave;
+      _pendingProductsToSave = null;
+      if (toSave != null) {
+        unawaited(saveProducts(toSave));
+      }
+    });
+  }
+
   Future<void> saveProducts(List<ProductModel> products) async {
     try {
       final list = products.map((p) => p.toMap()).toList();
-      await PlatformIo.writeCacheString('cached_products.json', jsonEncode(list));
+      final String encoded = (!kIsWeb && list.length > 200)
+          ? await compute(_encodeJsonInIsolate, list)
+          : jsonEncode(list);
+      await PlatformIo.writeCacheString('cached_products.json', encoded);
     } catch (e) {
       debugPrint('Erro ao salvar cache local de produtos: $e');
     }
