@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/cart_service.dart';
 import '../../../data/services/inventory_service.dart';
@@ -284,30 +285,19 @@ class _BatchAddToCartDialogState extends State<BatchAddToCartDialog> {
     Navigator.of(context).pop();
 
     final formattedTotal = ProductModel.formatQuantity(totalUnits);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.primaryDark,
-        behavior: SnackBarBehavior.floating,
-        content: Row(
-          children: [
-            const Icon(Icons.shopping_cart_checkout, color: Colors.white, size: 20),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                '$addedCount produto(s) ($formattedTotal un/medida) adicionados ao carrinho!',
-                style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ),
-        action: widget.onOpenCart != null
-            ? SnackBarAction(
-                label: 'VER CARRINHO',
-                textColor: Colors.amberAccent,
-                onPressed: widget.onOpenCart!,
-              )
-            : null,
-      ),
+    AppSnackBar.show(
+      context,
+      backgroundColor: AppColors.primaryDark,
+      icon: Icons.shopping_cart_checkout,
+      message: '$addedCount produto(s) ($formattedTotal un/medida) adicionados ao carrinho!',
+      duration: const Duration(milliseconds: 2800),
+      action: widget.onOpenCart != null
+          ? SnackBarAction(
+              label: 'VER CARRINHO',
+              textColor: Colors.amberAccent,
+              onPressed: widget.onOpenCart!,
+            )
+          : null,
     );
   }
 

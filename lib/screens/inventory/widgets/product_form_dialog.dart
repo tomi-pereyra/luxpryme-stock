@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/category_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
@@ -261,14 +262,12 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
       if (mounted) {
         Navigator.of(context).pop(true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text(
-              isEditing ? 'Item atualizado com sucesso!' : 'Novo item adicionado ao estoque!',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          icon: Icons.check_circle_outline,
+          message: isEditing ? 'Item atualizado com sucesso!' : 'Novo item adicionado ao estoque!',
+          duration: const Duration(milliseconds: 2400),
         );
       }
     } catch (e) {

@@ -102,6 +102,70 @@ class InventoryService {
   final _conflictsStreamController =
       StreamController<List<StockConflictModel>>.broadcast();
 
+  // Controle de concorrência por produto para evitar perda de cliques rápidos (+1/-1)
+  int _movementSeq = 0;
+  final Map<String, int> _productMutationVersion = {};
+  final Map<String, int> _inFlightProductSyncCount = {};
+  final Map<String, DateTime> _lastLocalMutationCompletedAt = {};
+  final Map<String, Future<void>> _productSyncChains = {};
+
+  /// Busca o produto mais recente em memória pelo ID (fonte autoritativa local).
+  ProductModel? getProductById(String id) {
+    for (final p in _allProducts) {
+      if (p.id == id) return p;
+    }
+    for (final p in _localProducts) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  int _bumpProductMutationVersion(String productId) {
+    final next = (_productMutationVersion[productId] ?? 0) + 1;
+    _productMutationVersion[productId] = next;
+    return next;
+  }
+
+  bool _shouldIgnoreRemoteProductUpdate(String productId, ProductModel remoteProduct) {
+    if ((_inFlightProductSyncCount[productId] ?? 0) > 0) {
+      return true;
+    }
+    final completedAt = _lastLocalMutationCompletedAt[productId];
+    if (completedAt != null &&
+        DateTime.now().difference(completedAt) < const Duration(seconds: 3)) {
+      final local = getProductById(productId);
+      if (local != null && local.quantity != remoteProduct.quantity) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _enqueueProductSync(
+    String productId,
+    int mutationVersion,
+    Future<void> Function(bool isLatestVersion) task,
+  ) {
+    _inFlightProductSyncCount[productId] = (_inFlightProductSyncCount[productId] ?? 0) + 1;
+    final prev = _productSyncChains[productId] ?? Future<void>.value();
+    final next = prev.catchError((_) {}).then((_) async {
+      try {
+        final isLatest = _productMutationVersion[productId] == mutationVersion;
+        await task(isLatest);
+      } finally {
+        final remaining = (_inFlightProductSyncCount[productId] ?? 1) - 1;
+        if (remaining <= 0) {
+          _inFlightProductSyncCount.remove(productId);
+          _lastLocalMutationCompletedAt[productId] = DateTime.now();
+        } else {
+          _inFlightProductSyncCount[productId] = remaining;
+        }
+      }
+    });
+    _productSyncChains[productId] = next;
+    unawaited(next);
+  }
+
   List<MasterCategoryModel> get masterCategories =>
       List.unmodifiable(_masterCategories);
 
@@ -1720,6 +1784,17 @@ class InventoryService {
       // Garante que produtos que estão na lixeira não reapareçam no estoque ativo
       loaded.removeWhere((p) => _trashProducts.any((t) => t.id == p.id));
 
+      // Preserva produtos com sincronização local em andamento para não sobrescrever cliques recentes
+      for (int i = 0; i < loaded.length; i++) {
+        final remoteP = loaded[i];
+        if (_shouldIgnoreRemoteProductUpdate(remoteP.id, remoteP)) {
+          final localP = getProductById(remoteP.id);
+          if (localP != null) {
+            loaded[i] = localP;
+          }
+        }
+      }
+
       _allProducts = loaded;
       _localProducts = loaded;
 
@@ -1935,11 +2010,19 @@ class InventoryService {
               }
             } else if (payload.eventType == PostgresChangeEvent.update && record.isNotEmpty) {
               final updatedP = ProductModel.fromMap(record);
+              // Ignora ecos atrasados do Realtime enquanto há ajustes locais em andamento
+              if (_shouldIgnoreRemoteProductUpdate(updatedP.id, updatedP)) {
+                return;
+              }
               final idx = _allProducts.indexWhere((p) => p.id == updatedP.id);
               if (idx != -1) {
                 _allProducts[idx] = updatedP;
               } else {
                 _allProducts.add(updatedP);
+              }
+              final localIdx = _localProducts.indexWhere((p) => p.id == updatedP.id);
+              if (localIdx != -1) {
+                _localProducts[localIdx] = updatedP;
               }
               if (!_productsStreamController.isClosed) {
                 _productsStreamController.add(List.unmodifiable(_allProducts));
@@ -2175,13 +2258,17 @@ class InventoryService {
       _productsStreamController.add(List.unmodifiable(_allProducts.isNotEmpty ? _allProducts : _localProducts));
     }
 
+    final mutationVersion = _bumpProductMutationVersion(updated.id);
+
     if (_isLocalMode || _client == null) {
       _notifyLocal();
       return;
     }
 
-    // Executa a atualização no Supabase em segundo plano
-    unawaited(_backgroundSyncUpdateProduct(updated));
+    // Executa a atualização no Supabase serializada por produto em segundo plano
+    _enqueueProductSync(updated.id, mutationVersion, (isLatest) async {
+      await _backgroundSyncUpdateProduct(updated);
+    });
   }
 
   Future<void> _backgroundSyncUpdateProduct(ProductModel updated) async {
@@ -2558,58 +2645,65 @@ class InventoryService {
     if (pin != null && pin.isNotEmpty) {
       final operatorPin = await validatePin(pin);
       if (operatorPin == null) throw Exception('PIN incorreto ou não autorizado.');
-      if (!operatorPin.canModify(product)) {
+      final authProduct = getProductById(product.id) ?? product;
+      if (!operatorPin.canModify(authProduct)) {
         throw Exception(
           'Acesso negado: O PIN "${operatorPin.name}" (${operatorPin.masterCategoryLabel}) '
-          'não possui autorização para alterar o item "${product.name}".',
+          'não possui autorização para alterar o item "${authProduct.name}".',
         );
       }
       operatorName = operatorPin.name;
     }
 
+    // Sempre lê a quantidade mais recente em memória (evita condição de corrida em cliques rápidos)
+    final ProductModel liveProduct = getProductById(product.id) ?? product;
+    final double currentQuantity = liveProduct.quantity;
     final double cleanDelta = ((delta.toDouble()) * 1000).roundToDouble() / 1000;
-    final double newQuantity = ((product.quantity + cleanDelta) * 1000).roundToDouble() / 1000;
+    final double newQuantity = ((currentQuantity + cleanDelta) * 1000).roundToDouble() / 1000;
     if (newQuantity < 0) {
       throw Exception(
-        'Estoque indisponível: O item "${product.name}" já está com 0 ${product.unitSymbol}.',
+        'Estoque indisponível: O item "${liveProduct.name}" já está com 0 ${liveProduct.unitSymbol}.',
       );
     }
 
+    final now = DateTime.now();
     final movement = StockMovementModel(
-      id: 'mov-${DateTime.now().microsecondsSinceEpoch}',
-      productId: product.id,
-      productName: product.name,
-      productCode: product.code,
-      internalCode: product.internalCode,
-      manufacturerCode: product.manufacturerCode,
-      categoryNames: product.categoryNames ?? [],
+      id: 'mov-${now.microsecondsSinceEpoch}-${++_movementSeq}',
+      productId: liveProduct.id,
+      productName: liveProduct.name,
+      productCode: liveProduct.code,
+      internalCode: liveProduct.internalCode,
+      manufacturerCode: liveProduct.manufacturerCode,
+      categoryNames: liveProduct.categoryNames ?? product.categoryNames ?? [],
       delta: cleanDelta,
-      previousQuantity: product.quantity,
+      previousQuantity: currentQuantity,
       newQuantity: newQuantity,
       type: cleanDelta > 0 ? 'UNIT_ADD' : 'UNIT_REMOVE',
       operatorName: operatorName,
       pinUsed: pin != null && pin.isNotEmpty ? '****' : null,
-      createdAt: DateTime.now(),
+      createdAt: now,
     );
 
-    // 1. Sempre atualiza em memória imediatamente
+    // 1. Sempre atualiza em memória imediatamente (atômico antes de qualquer await)
     ProductModel? updatedProduct;
-    final localIdx = _localProducts.indexWhere((p) => p.id == product.id);
+    final localIdx = _localProducts.indexWhere((p) => p.id == liveProduct.id);
     if (localIdx != -1) {
       updatedProduct = _localProducts[localIdx].copyWith(
         quantity: newQuantity,
-        updatedAt: DateTime.now(),
+        updatedAt: now,
       );
       _localProducts[localIdx] = updatedProduct;
     }
-    final allIdx = _allProducts.indexWhere((p) => p.id == product.id);
+    final allIdx = _allProducts.indexWhere((p) => p.id == liveProduct.id);
     if (allIdx != -1) {
       updatedProduct = _allProducts[allIdx].copyWith(
         quantity: newQuantity,
-        updatedAt: DateTime.now(),
+        updatedAt: now,
       );
       _allProducts[allIdx] = updatedProduct;
     }
+
+    final mutationVersion = _bumpProductMutationVersion(liveProduct.id);
 
     await _recordMovement(movement);
     LocalCacheService.instance.scheduleSaveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
@@ -2627,8 +2721,11 @@ class InventoryService {
         ? List<String>.from(updatedProduct.toMap(forSupabase: true)['master_categories'] as List)
         : null;
 
-    // Supabase em segundo plano
-    unawaited(_backgroundSyncQuickAdjust(product.id, newQuantity, serializedMCats, movement));
+    // Sincronização serializada por produto: ignora gravações intermediárias já superadas por cliques mais novos
+    _enqueueProductSync(liveProduct.id, mutationVersion, (isLatest) async {
+      if (!isLatest) return;
+      await _backgroundSyncQuickAdjust(liveProduct.id, newQuantity, serializedMCats, movement);
+    });
 
     return newQuantity;
   }
@@ -2762,25 +2859,26 @@ class InventoryService {
     final List<StockMovementModel> movements = [];
 
     for (var item in cartItems) {
-      final double currentStock = item.product.quantity;
+      final ProductModel liveProduct = getProductById(item.product.id) ?? item.product;
+      final double currentStock = liveProduct.quantity;
       final double delta = item.delta;
       final double newStock = ((currentStock + delta) * 1000).roundToDouble() / 1000;
 
       if (newStock < 0) {
-        final u = item.product.unitSymbol;
+        final u = liveProduct.unitSymbol;
         throw Exception(
-          'Saldo insuficiente para "${item.product.name}". Estoque atual: ${ProductModel.formatQuantity(currentStock)} $u, solicitados: ${ProductModel.formatQuantity(item.quantity)} $u.',
+          'Saldo insuficiente para "${liveProduct.name}". Estoque atual: ${ProductModel.formatQuantity(currentStock)} $u, solicitados: ${ProductModel.formatQuantity(item.quantity)} $u.',
         );
       }
 
       final movement = StockMovementModel(
-        id: 'mov-${now.microsecondsSinceEpoch}-${item.product.id}',
-        productId: item.product.id,
-        productName: item.product.name,
-        productCode: item.product.code,
-        internalCode: item.product.internalCode,
-        manufacturerCode: item.product.manufacturerCode,
-        categoryNames: item.product.categoryNames ?? [],
+        id: 'mov-${now.microsecondsSinceEpoch}-${++_movementSeq}-${liveProduct.id}',
+        productId: liveProduct.id,
+        productName: liveProduct.name,
+        productCode: liveProduct.code,
+        internalCode: liveProduct.internalCode,
+        manufacturerCode: liveProduct.manufacturerCode,
+        categoryNames: liveProduct.categoryNames ?? item.product.categoryNames ?? [],
         delta: delta,
         previousQuantity: currentStock,
         newQuantity: newStock,
@@ -2793,7 +2891,7 @@ class InventoryService {
 
       // Atualiza memória local imediatamente
       ProductModel? updatedProduct;
-      final idx = _localProducts.indexWhere((p) => p.id == item.product.id);
+      final idx = _localProducts.indexWhere((p) => p.id == liveProduct.id);
       if (idx != -1) {
         updatedProduct = _localProducts[idx].copyWith(
           quantity: newStock,
@@ -2801,7 +2899,7 @@ class InventoryService {
         );
         _localProducts[idx] = updatedProduct;
       }
-      final allIdx = _allProducts.indexWhere((p) => p.id == item.product.id);
+      final allIdx = _allProducts.indexWhere((p) => p.id == liveProduct.id);
       if (allIdx != -1) {
         updatedProduct = _allProducts[allIdx].copyWith(
           quantity: newStock,
@@ -2810,15 +2908,18 @@ class InventoryService {
         _allProducts[allIdx] = updatedProduct;
       }
 
+      final mutationVersion = _bumpProductMutationVersion(liveProduct.id);
+
       final serializedMCats = updatedProduct != null
           ? List<String>.from(updatedProduct.toMap(forSupabase: true)['master_categories'] as List)
           : List<String>.from(
-              item.product.copyWith(quantity: newStock).toMap(forSupabase: true)['master_categories'] as List,
+              liveProduct.copyWith(quantity: newStock).toMap(forSupabase: true)['master_categories'] as List,
             );
 
       movements.add(movement);
       syncItems.add({
-        'product_id': item.product.id,
+        'product_id': liveProduct.id,
+        'mutation_version': mutationVersion,
         'new_quantity': newStock,
         'master_categories': serializedMCats,
         'movement': movement.toMap(),
@@ -2837,8 +2938,17 @@ class InventoryService {
       return;
     }
 
-    // Sincronização com Supabase totalmente em segundo plano
-    unawaited(_backgroundSyncCheckoutCart(syncItems));
+    // Sincronização serializada por produto com Supabase totalmente em segundo plano
+    for (final it in syncItems) {
+      final productId = it['product_id']?.toString();
+      final version = it['mutation_version'] as int?;
+      if (productId != null && version != null) {
+        _enqueueProductSync(productId, version, (isLatest) async {
+          if (!isLatest) return;
+          await _backgroundSyncCheckoutCart([it]);
+        });
+      }
+    }
   }
 
   Future<void> _backgroundSyncCheckoutCart(List<Map<String, dynamic>> syncItems) async {

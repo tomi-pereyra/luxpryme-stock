@@ -2,7 +2,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/widgets/app_snackbar.dart';
 import '../../core/widgets/horizontal_wheel_scroll.dart';
+import '../../core/widgets/responsive_card_grid.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/master_category_model.dart';
 import '../../data/models/product_model.dart';
@@ -153,20 +155,19 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
     try {
       await InventoryService.instance.unarchiveProduct(target.id, pin: pin);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text('Item "${target.name}" retornado ao estoque ativo!'),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          message: 'Item "${target.name}" retornado ao estoque ativo!',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockZero,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockZero,
+          message: e.toString().replaceAll('Exception: ', ''),
+          duration: const Duration(milliseconds: 3500),
         );
       }
     }
@@ -200,20 +201,19 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
     try {
       await InventoryService.instance.deleteProduct(target.id, pin: pin);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text('Item "${target.name}" movido para a lixeira.'),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          message: 'Item "${target.name}" movido para a lixeira.',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockZero,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockZero,
+          message: e.toString().replaceAll('Exception: ', ''),
+          duration: const Duration(milliseconds: 3500),
         );
       }
     }
@@ -305,20 +305,19 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
           masterCategories: result.toList(),
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: AppColors.stockNormal,
-              content: Text('Setor de "${target.name}" atualizado!'),
-            ),
+          AppSnackBar.show(
+            context,
+            backgroundColor: AppColors.stockNormal,
+            message: 'Setor de "${target.name}" atualizado!',
           );
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: AppColors.stockZero,
-              content: Text(e.toString().replaceAll('Exception: ', '')),
-            ),
+          AppSnackBar.show(
+            context,
+            backgroundColor: AppColors.stockZero,
+            message: e.toString().replaceAll('Exception: ', ''),
+            duration: const Duration(milliseconds: 3500),
           );
         }
       }
@@ -496,19 +495,19 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await InventoryService.instance.syncAllWithSupabase();
-      messenger.showSnackBar(
-        const SnackBar(
-          backgroundColor: AppColors.stockNormal,
-          content: Text('Sincronizado com o Supabase com sucesso!'),
-          duration: Duration(seconds: 2),
-        ),
+      AppSnackBar.showWithMessenger(
+        messenger,
+        backgroundColor: AppColors.stockNormal,
+        icon: Icons.cloud_done_outlined,
+        message: 'Sincronizado com o Supabase com sucesso!',
+        duration: const Duration(milliseconds: 2200),
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.stockZero,
-          content: Text('Erro ao sincronizar: ${e.toString().replaceAll("Exception: ", "")}'),
-        ),
+      AppSnackBar.showWithMessenger(
+        messenger,
+        backgroundColor: AppColors.stockZero,
+        message: 'Erro ao sincronizar: ${e.toString().replaceAll("Exception: ", "")}',
+        duration: const Duration(milliseconds: 3500),
       );
     } finally {
       if (mounted) setState(() => _isSyncing = false);
@@ -943,50 +942,21 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                                 ),
                               ),
                             )
-                          : LayoutBuilder(
-                              builder: (context, constraints) {
-                                final isWide = constraints.maxWidth >= 900;
-                                if (isWide) {
-                                  return GridView.builder(
-                                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-                                    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                                      maxCrossAxisExtent: 460,
-                                      mainAxisExtent: 280,
-                                      crossAxisSpacing: 14,
-                                      mainAxisSpacing: 14,
-                                    ),
-                                    itemCount: filteredArchived.length,
-                                    itemBuilder: (context, index) {
-                                      final product = filteredArchived[index];
-                                      return ProductCard(
-                                        product: product,
-                                        onEdit: () => _openEditProductDialog(product, categories),
-                                        onDelete: () => _handleDeleteProduct(product),
-                                        onOpenCart: _openCartModal,
-                                        onMoveMasterCategory: () => _openMoveMasterCategoryDialog(product),
-                                        onArchiveToggle: () => _handleUnarchiveProduct(product),
-                                      );
-                                    },
-                                  );
-                                }
-
-                                return ListView.builder(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-                                  itemCount: filteredArchived.length,
-                                  itemBuilder: (context, index) {
-                                    final product = filteredArchived[index];
-                                    return Padding(
-                                      padding: const EdgeInsets.only(bottom: 12),
-                                      child: ProductCard(
-                                        product: product,
-                                        onEdit: () => _openEditProductDialog(product, categories),
-                                        onDelete: () => _handleDeleteProduct(product),
-                                        onOpenCart: _openCartModal,
-                                        onMoveMasterCategory: () => _openMoveMasterCategoryDialog(product),
-                                        onArchiveToggle: () => _handleUnarchiveProduct(product),
-                                      ),
-                                    );
-                                  },
+                          : ResponsiveCardGrid(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+                              maxCrossAxisExtent: 460,
+                              crossAxisSpacing: 14,
+                              mainAxisSpacing: 14,
+                              itemCount: filteredArchived.length,
+                              itemBuilder: (context, index) {
+                                final product = filteredArchived[index];
+                                return ProductCard(
+                                  product: product,
+                                  onEdit: () => _openEditProductDialog(product, categories),
+                                  onDelete: () => _handleDeleteProduct(product),
+                                  onOpenCart: _openCartModal,
+                                  onMoveMasterCategory: () => _openMoveMasterCategoryDialog(product),
+                                  onArchiveToggle: () => _handleUnarchiveProduct(product),
                                 );
                               },
                             ),

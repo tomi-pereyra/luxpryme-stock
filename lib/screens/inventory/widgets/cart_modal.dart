@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/cart_service.dart';
 import '../../../data/services/inventory_service.dart';
@@ -137,14 +138,12 @@ class _CartModalState extends State<CartModal> {
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text(
-              'Sucesso! Movimentação de $totalPieces un/medida ($totalItems itens) concluída e registrada.',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          icon: Icons.check_circle_outline,
+          message: 'Sucesso! Movimentação de $totalPieces un/medida ($totalItems itens) concluída e registrada.',
+          duration: const Duration(milliseconds: 2800),
         );
       }
     } catch (e) {
@@ -368,12 +367,11 @@ class _CartModalState extends State<CartModal> {
                                         onPressed: () {
                                           if (isWithdraw &&
                                               item.quantity + 1 > item.product.quantity) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(
-                                                content: Text(
-                                                    'Quantidade solicitada excede o estoque disponível.'),
-                                                duration: Duration(seconds: 1),
-                                              ),
+                                            AppSnackBar.show(
+                                              context,
+                                              backgroundColor: AppColors.stockZero,
+                                              message: 'Quantidade solicitada excede o estoque disponível.',
+                                              duration: const Duration(milliseconds: 2000),
                                             );
                                             return;
                                           }

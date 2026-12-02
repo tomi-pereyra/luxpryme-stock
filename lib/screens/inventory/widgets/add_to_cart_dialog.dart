@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/cart_service.dart';
 
@@ -66,32 +67,19 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
     Navigator.of(context).pop();
 
     final formattedQty = ProductModel.formatQuantity(qty);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.primaryDark,
-        behavior: SnackBarBehavior.floating,
-        content: Row(
-          children: [
-            const Icon(Icons.shopping_cart_outlined, color: Colors.white, size: 20),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                '$formattedQty ${widget.product.unitSymbol} de "${widget.product.name}" adicionado ao carrinho.',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ),
-        action: widget.onOpenCart != null
-            ? SnackBarAction(
-                label: 'VER CARRINHO',
-                textColor: Colors.amberAccent,
-                onPressed: widget.onOpenCart!,
-              )
-            : null,
-      ),
+    AppSnackBar.show(
+      context,
+      backgroundColor: AppColors.primaryDark,
+      icon: Icons.shopping_cart_outlined,
+      message: '$formattedQty ${widget.product.unitSymbol} de "${widget.product.name}" adicionado ao carrinho.',
+      duration: const Duration(milliseconds: 2800),
+      action: widget.onOpenCart != null
+          ? SnackBarAction(
+              label: 'VER CARRINHO',
+              textColor: Colors.amberAccent,
+              onPressed: widget.onOpenCart!,
+            )
+          : null,
     );
   }
 

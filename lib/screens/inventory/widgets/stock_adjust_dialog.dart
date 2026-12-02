@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 
@@ -79,16 +80,14 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
       );
       if (mounted) {
         Navigator.of(context).pop(true);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: _isAddition ? AppColors.stockNormal : AppColors.primary,
-            content: Text(
-              _isAddition
-                  ? 'Entrada registrada com sucesso! (+ $formattedAmount $unit)'
-                  : 'Saída registrada com sucesso! (- $formattedAmount $unit)',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: _isAddition ? AppColors.stockNormal : AppColors.primary,
+          icon: _isAddition ? Icons.add_circle_outline : Icons.remove_circle_outline,
+          message: _isAddition
+              ? 'Entrada registrada com sucesso! (+ $formattedAmount $unit)'
+              : 'Saída registrada com sucesso! (- $formattedAmount $unit)',
+          duration: const Duration(milliseconds: 2500),
         );
       }
     } catch (e) {

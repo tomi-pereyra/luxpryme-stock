@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'add_to_cart_dialog.dart';
@@ -55,13 +56,15 @@ class ProductCard extends StatelessWidget {
       targetProduct = picked;
     }
 
+    // Sempre consulta o saldo mais recente em memória para suportar cliques muito rápidos sem perder unidades
+    targetProduct = InventoryService.instance.getProductById(targetProduct.id) ?? targetProduct;
+
     if (delta < 0 && targetProduct.quantity <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.stockZero,
-          content: Text('O estoque deste setor já está com 0 ${targetProduct.unitSymbol}.'),
-          duration: const Duration(milliseconds: 1500),
-        ),
+      AppSnackBar.show(
+        context,
+        backgroundColor: AppColors.stockZero,
+        message: 'O estoque deste setor já está com 0 ${targetProduct.unitSymbol}.',
+        duration: const Duration(milliseconds: 2000),
       );
       return;
     }
@@ -72,32 +75,30 @@ class ProductCard extends StatelessWidget {
             : delta;
 
     try {
-      await InventoryService.instance.quickAdjustUnit(
+      final newQty = await InventoryService.instance.quickAdjustUnit(
         product: targetProduct,
         delta: effectiveDelta,
       );
       if (context.mounted) {
         final formattedDelta = ProductModel.formatQuantity(effectiveDelta.abs());
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: effectiveDelta > 0 ? AppColors.stockNormal : AppColors.primary,
-            content: Text(
-              effectiveDelta > 0
-                  ? '+$formattedDelta ${targetProduct.unitSymbol} registrado no histórico!'
-                  : '-$formattedDelta ${targetProduct.unitSymbol} registrado no histórico!',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-            duration: const Duration(milliseconds: 1200),
-          ),
+        final formattedNewQty = ProductModel.formatQuantity(newQty, useThousandSeparator: true);
+        AppSnackBar.show(
+          context,
+          backgroundColor: effectiveDelta > 0 ? AppColors.stockNormal : AppColors.primary,
+          icon: effectiveDelta > 0 ? Icons.add_circle_outline : Icons.remove_circle_outline,
+          message: effectiveDelta > 0
+              ? '+$formattedDelta ${targetProduct.unitSymbol} registrado! Estoque atual: $formattedNewQty ${targetProduct.unitSymbol}'
+              : '-$formattedDelta ${targetProduct.unitSymbol} registrado! Estoque atual: $formattedNewQty ${targetProduct.unitSymbol}',
+          duration: const Duration(milliseconds: 2200),
         );
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockZero,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockZero,
+          message: e.toString().replaceAll('Exception: ', ''),
+          duration: const Duration(milliseconds: 3000),
         );
       }
     }
@@ -116,6 +117,7 @@ class ProductCard extends StatelessWidget {
 
     return Card(
       elevation: 0,
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
         side: const BorderSide(color: AppColors.border),

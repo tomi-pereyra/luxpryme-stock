@@ -1504,4 +1504,118 @@ void main() {
       expect(consolidated.single.masterCategories, containsAll(['eletronica', 'producao']));
     });
   });
+
+  group('Cliques Rápidos (+1/-1) e Filtro de Categorias no Relatório', () {
+    test('quickAdjustUnit preserva todas as unidades em cliques muito rápidos com snapshot antigo', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      const initialProduct = ProductModel(
+        id: 'prod-rapid-click-test',
+        name: 'Placa Slim Teste Rápido',
+        internalCode: 'RAPID-001',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat_smd'],
+        quantity: 10,
+      );
+      await service.createProduct(initialProduct);
+
+      // Dispara 8 cliques +1 simultâneos passando o MESMO snapshot antigo (quantity: 10)
+      await Future.wait(
+        List.generate(
+          8,
+          (_) => service.quickAdjustUnit(product: initialProduct, delta: 1),
+        ),
+      );
+
+      final updated = service.getProductById(initialProduct.id);
+      expect(updated, isNotNull);
+      expect(updated!.quantity, equals(18));
+
+      // Dispara 3 cliques -1 simultâneos passando o MESMO snapshot antigo
+      await Future.wait(
+        List.generate(
+          3,
+          (_) => service.quickAdjustUnit(product: initialProduct, delta: -1),
+        ),
+      );
+
+      final afterRemove = service.getProductById(initialProduct.id);
+      expect(afterRemove!.quantity, equals(15));
+
+      // Verifica que todas as 11 movimentações foram registradas em sequência correta no histórico
+      final movs = (await service.fetchMovements())
+          .where((m) => m.productId == initialProduct.id && (m.type == 'UNIT_ADD' || m.type == 'UNIT_REMOVE'))
+          .toList();
+      expect(movs.length, equals(11));
+      expect(movs.first.newQuantity, equals(15));
+    });
+
+    test('SectorReportDialog.buildSortedReportProducts filtra por uma ou mais categorias e sem categoria', () {
+      final products = [
+        const ProductModel(
+          id: 'r1',
+          name: 'Resistor 10k',
+          internalCode: '100',
+          masterCategories: ['eletronica'],
+          categoryIds: ['cat_smd'],
+          quantity: 50,
+        ),
+        const ProductModel(
+          id: 'r2',
+          name: 'Capacitor 100uF',
+          internalCode: '101',
+          masterCategories: ['eletronica'],
+          categoryIds: ['cat_pth'],
+          quantity: 30,
+        ),
+        const ProductModel(
+          id: 'r3',
+          name: 'Placa Mista',
+          internalCode: '102',
+          masterCategories: ['eletronica'],
+          categoryIds: ['cat_smd', 'cat_placas'],
+          quantity: 12,
+        ),
+        const ProductModel(
+          id: 'r4',
+          name: 'Item Avulso Sem Categoria',
+          internalCode: '103',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 5,
+        ),
+      ];
+
+      // 1 categoria selecionada
+      final onlySmd = SectorReportDialog.buildSortedReportProducts(
+        sourceProducts: products,
+        sectorId: 'eletronica',
+        isArchived: false,
+        sortOrder: SectorReportSortOrder.byInternalCode,
+        categoryIds: {'cat_smd'},
+      );
+      expect(onlySmd.map((p) => p.id), equals(['r1', 'r3']));
+
+      // Múltiplas categorias selecionadas
+      final multiCat = SectorReportDialog.buildSortedReportProducts(
+        sourceProducts: products,
+        sectorId: 'eletronica',
+        isArchived: false,
+        sortOrder: SectorReportSortOrder.byInternalCode,
+        categoryIds: {'cat_pth', 'cat_placas'},
+      );
+      expect(multiCat.map((p) => p.id), equals(['r2', 'r3']));
+
+      // Sem categoria
+      final uncategorized = SectorReportDialog.buildSortedReportProducts(
+        sourceProducts: products,
+        sectorId: 'eletronica',
+        isArchived: false,
+        sortOrder: SectorReportSortOrder.byInternalCode,
+        categoryIds: {SectorReportDialog.uncategorizedFilterId},
+      );
+      expect(uncategorized.map((p) => p.id), equals(['r4']));
+    });
+  });
 }

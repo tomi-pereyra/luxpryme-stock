@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/widgets/app_snackbar.dart';
 import '../../core/widgets/horizontal_wheel_scroll.dart';
 import '../../core/widgets/lux_logo.dart';
+import '../../core/widgets/responsive_card_grid.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/master_category_model.dart';
 import '../../data/models/product_model.dart';
@@ -216,19 +218,19 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await InventoryService.instance.syncAllWithSupabase();
-      messenger.showSnackBar(
-        const SnackBar(
-          backgroundColor: AppColors.stockNormal,
-          content: Text('Estoque sincronizado com o Supabase com sucesso!'),
-          duration: Duration(seconds: 2),
-        ),
+      AppSnackBar.showWithMessenger(
+        messenger,
+        backgroundColor: AppColors.stockNormal,
+        icon: Icons.cloud_done_outlined,
+        message: 'Estoque sincronizado com o Supabase com sucesso!',
+        duration: const Duration(milliseconds: 2200),
       );
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.stockZero,
-          content: Text('Erro ao sincronizar: ${e.toString().replaceAll("Exception: ", "")}'),
-        ),
+      AppSnackBar.showWithMessenger(
+        messenger,
+        backgroundColor: AppColors.stockZero,
+        message: 'Erro ao sincronizar: ${e.toString().replaceAll("Exception: ", "")}',
+        duration: const Duration(milliseconds: 3500),
       );
     } finally {
       if (mounted) setState(() => _isSyncing = false);
@@ -296,20 +298,19 @@ class _InventoryScreenState extends State<InventoryScreen> {
     try {
       await InventoryService.instance.archiveProduct(target.id, pin: pin);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text('Item "${target.name}" movido para Arquivados!'),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          message: 'Item "${target.name}" movido para Arquivados!',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockZero,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockZero,
+          message: e.toString().replaceAll('Exception: ', ''),
+          duration: const Duration(milliseconds: 3500),
         );
       }
     }
@@ -344,20 +345,19 @@ class _InventoryScreenState extends State<InventoryScreen> {
     try {
       await InventoryService.instance.deleteProduct(target.id, pin: pin);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text('Item "${target.name}" excluído com sucesso.'),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          message: 'Item "${target.name}" excluído com sucesso.',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockZero,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockZero,
+          message: e.toString().replaceAll('Exception: ', ''),
+          duration: const Duration(milliseconds: 3500),
         );
       }
     }
@@ -462,20 +462,19 @@ class _InventoryScreenState extends State<InventoryScreen> {
           masterCategories: result.toList(),
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: AppColors.stockNormal,
-              content: Text('Setor de "${target.name}" atualizado com sucesso!'),
-            ),
+          AppSnackBar.show(
+            context,
+            backgroundColor: AppColors.stockNormal,
+            message: 'Setor de "${target.name}" atualizado com sucesso!',
           );
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              backgroundColor: AppColors.stockZero,
-              content: Text(e.toString().replaceAll('Exception: ', '')),
-            ),
+          AppSnackBar.show(
+            context,
+            backgroundColor: AppColors.stockZero,
+            message: e.toString().replaceAll('Exception: ', ''),
+            duration: const Duration(milliseconds: 3500),
           );
         }
       }
@@ -2313,66 +2312,26 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               ),
                             ),
                           )
-                        : LayoutBuilder(
-                            builder: (context, constraints) {
-                              final isWide = constraints.maxWidth >= 900;
-                              if (isWide) {
-                                return GridView.builder(
-                                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-                                  gridDelegate:
-                                      const SliverGridDelegateWithMaxCrossAxisExtent(
-                                    maxCrossAxisExtent: 460,
-                                    mainAxisExtent: 280,
-                                    crossAxisSpacing: 14,
-                                    mainAxisSpacing: 14,
-                                  ),
-                                  itemCount: filteredProducts.length,
-                                  itemBuilder: (context, index) {
-                                    final product = filteredProducts[index];
-                                    return RepaintBoundary(
-                                      child: ProductCard(
-                                        product: product,
-                                        categoryNameMap: categoryMap,
-                                        onEdit: () => _openEditProductDialog(
-                                            product, categories),
-                                        onDelete: () =>
-                                            _handleDeleteProduct(product),
-                                        onOpenCart: _openCartModal,
-                                        onMoveMasterCategory: () =>
-                                            _openMoveMasterCategoryDialog(product),
-                                        onArchiveToggle: () =>
-                                            _handleArchiveProduct(product),
-                                      ),
-                                    );
-                                  },
-                                );
-                              }
-
-                              return ListView.builder(
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 12, 16, 80),
-                                itemCount: filteredProducts.length,
-                                itemBuilder: (context, index) {
-                                  final product = filteredProducts[index];
-                                  return RepaintBoundary(
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(bottom: 12),
-                                      child: ProductCard(
-                                        product: product,
-                                        categoryNameMap: categoryMap,
-                                        onEdit: () => _openEditProductDialog(
-                                            product, categories),
-                                        onDelete: () =>
-                                            _handleDeleteProduct(product),
-                                        onOpenCart: _openCartModal,
-                                        onMoveMasterCategory: () =>
-                                            _openMoveMasterCategoryDialog(product),
-                                        onArchiveToggle: () =>
-                                            _handleArchiveProduct(product),
-                                      ),
-                                    ),
-                                  );
-                                },
+                        : ResponsiveCardGrid(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                            maxCrossAxisExtent: 460,
+                            crossAxisSpacing: 14,
+                            mainAxisSpacing: 14,
+                            itemCount: filteredProducts.length,
+                            itemBuilder: (context, index) {
+                              final product = filteredProducts[index];
+                              return ProductCard(
+                                product: product,
+                                categoryNameMap: categoryMap,
+                                onEdit: () => _openEditProductDialog(
+                                    product, categories),
+                                onDelete: () =>
+                                    _handleDeleteProduct(product),
+                                onOpenCart: _openCartModal,
+                                onMoveMasterCategory: () =>
+                                    _openMoveMasterCategoryDialog(product),
+                                onArchiveToggle: () =>
+                                    _handleArchiveProduct(product),
                               );
                             },
                           ),
