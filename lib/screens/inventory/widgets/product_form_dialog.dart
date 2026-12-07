@@ -45,7 +45,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   late Set<String> _selectedGroupIds;
   late String _selectedUnit;
   bool _splitByCategory = false;
+  final List<String> _splitKeys = [];
   final Map<String, TextEditingController> _catQtyControllers = {};
+  final TextEditingController _newLocalCategoryController = TextEditingController();
   final Set<String> _extraAvailableSubcategories = {};
   bool _showAllSectorCategories = false;
   bool _isLoading = false;
@@ -55,20 +57,19 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
   bool get isEditing => widget.productToEdit != null;
 
-  bool get _isCategorySplitActive =>
-      _splitByCategory && _selectedCategoryIds.length >= 2;
+  bool get _isCategorySplitActive => _splitByCategory && _splitKeys.length >= 2;
 
-  TextEditingController _controllerForCategory(String cid, {double initial = 0}) {
+  TextEditingController _controllerForCategory(String key, {double initial = 0}) {
     return _catQtyControllers.putIfAbsent(
-      cid,
+      key,
       () => TextEditingController(text: ProductModel.formatQuantity(initial)),
     );
   }
 
   double _computeSplitTotal() {
     double sum = 0;
-    for (final cid in _selectedCategoryIds) {
-      final ctrl = _catQtyControllers[cid];
+    for (final key in _splitKeys) {
+      final ctrl = _catQtyControllers[key];
       final val = ctrl != null ? (ProductModel.parseQuantity(ctrl.text) ?? 0.0) : 0.0;
       if (val > 0) sum += val;
     }
@@ -79,6 +80,54 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     if (!_isCategorySplitActive) return;
     final total = _computeSplitTotal();
     _quantityController.text = ProductModel.formatQuantity(total);
+  }
+
+  void _addLocalSplitCategory() {
+    final rawName = _newLocalCategoryController.text.trim();
+    if (rawName.isEmpty) return;
+    final normNew = ProductModel.normalizeSearchText(rawName);
+    final alreadyExists = _splitKeys.any((k) {
+      final existingName = InventoryService.instance.getCategoryNameById(k);
+      return ProductModel.normalizeSearchText(existingName) == normNew;
+    });
+    if (alreadyExists) {
+      setState(() {
+        _errorMessage = 'Já existe uma categoria "$rawName" na divisão deste item.';
+      });
+      return;
+    }
+
+    final key = ProductModel.localSplitKey(rawName);
+    setState(() {
+      final double initialVal;
+      if (_splitKeys.isEmpty) {
+        initialVal = ProductModel.parseQuantity(_quantityController.text) ?? 0.0;
+      } else {
+        initialVal = 0.0;
+      }
+      _splitKeys.add(key);
+      _controllerForCategory(key, initial: initialVal);
+      _newLocalCategoryController.clear();
+      _errorMessage = null;
+      _syncTotalFromSplit();
+    });
+  }
+
+  void _removeSplitKey(String key) {
+    final val = ProductModel.parseQuantity(_catQtyControllers[key]?.text ?? '0') ?? 0.0;
+    if (val > 0) {
+      final name = InventoryService.instance.getCategoryNameById(key);
+      setState(() {
+        _errorMessage =
+            'Zere ou transfira o saldo (${ProductModel.formatQuantity(val)} $_selectedUnit) de "$name" antes de remover da divisão.';
+      });
+      return;
+    }
+    setState(() {
+      _splitKeys.remove(key);
+      _errorMessage = null;
+      _syncTotalFromSplit();
+    });
   }
 
   @override
@@ -125,8 +174,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     // Inicializa divisão por categoria se já estiver ativa no produto
     if (p != null && p.hasCategorySplit) {
       _splitByCategory = true;
-      for (final cid in _selectedCategoryIds) {
-        _controllerForCategory(cid, initial: p.quantityForCategory(cid));
+      for (final key in p.splitCategoryKeys) {
+        _splitKeys.add(key);
+        _controllerForCategory(key, initial: p.quantityForCategory(key));
       }
       _syncTotalFromSplit();
     }
@@ -162,6 +212,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _minQuantityController.dispose();
     _locationController.dispose();
     _notesController.dispose();
+    _newLocalCategoryController.dispose();
     for (final ctrl in _catQtyControllers.values) {
       ctrl.dispose();
     }
@@ -238,19 +289,33 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     Map<String, double> finalCategoryQuantities = const {};
     double qty;
 
-    if (_splitByCategory && validSelectedIds.length >= 2) {
+    if (_splitByCategory) {
+      // Filtra apenas chaves válidas (particulares '__local__:' ou categorias normais selecionadas)
+      final effectiveSplitKeys = _splitKeys.where((k) {
+        if (ProductModel.isLocalSplitKey(k)) return true;
+        return validSelectedIds.contains(k);
+      }).toList();
+
+      if (effectiveSplitKeys.length < 2) {
+        setState(() {
+          _errorMessage =
+              'Para separar o estoque, inclua pelo menos 2 categorias (normais ou particulares) ou desative "Separar estoque por categoria".';
+        });
+        return;
+      }
+
       final map = <String, double>{};
-      for (final cid in validSelectedIds) {
-        final rawText = _catQtyControllers[cid]?.text ?? '0';
+      for (final key in effectiveSplitKeys) {
+        final rawText = _catQtyControllers[key]?.text ?? '0';
         final parsed = ProductModel.parseQuantity(rawText);
         if (parsed == null || parsed < 0) {
-          final catName = InventoryService.instance.getCategoryNameById(cid);
+          final catName = InventoryService.instance.getCategoryNameById(key);
           setState(() {
             _errorMessage = 'Quantidade inválida na categoria "$catName".';
           });
           return;
         }
-        map[cid] = allowsDec ? parsed : parsed.roundToDouble();
+        map[key] = allowsDec ? parsed : parsed.roundToDouble();
       }
       finalCategoryQuantities = Map.unmodifiable(map);
       qty = ProductModel.sumCategoryQuantities(finalCategoryQuantities);
@@ -747,13 +812,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                     setState(() {
                                       if (selected) {
                                         _selectedCategoryIds.add(cat.id);
-                                        if (_splitByCategory) {
+                                        if (_splitByCategory && !_splitKeys.contains(cat.id)) {
+                                          _splitKeys.add(cat.id);
                                           _controllerForCategory(cat.id, initial: 0);
                                           _syncTotalFromSplit();
                                         }
                                         _errorMessage = null;
                                       } else {
-                                        if (_isCategorySplitActive) {
+                                        if (_splitByCategory && _splitKeys.contains(cat.id)) {
                                           final catVal = ProductModel.parseQuantity(
                                                   _catQtyControllers[cat.id]?.text ?? '0') ??
                                               0;
@@ -762,11 +828,10 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                                 'Zere ou transfira o saldo (${ProductModel.formatQuantity(catVal)} $_selectedUnit) da categoria "${cat.name}" antes de removê-la.';
                                             return;
                                           }
+                                          _splitKeys.remove(cat.id);
                                         }
                                         _selectedCategoryIds.remove(cat.id);
-                                        if (_selectedCategoryIds.length < 2) {
-                                          _splitByCategory = false;
-                                        } else if (_splitByCategory) {
+                                        if (_splitByCategory) {
                                           _syncTotalFromSplit();
                                         }
                                         _errorMessage = null;
@@ -951,145 +1016,272 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       ),
                       const SizedBox(height: 16),
 
-                      // Divisão opcional de estoque por categoria (disponível com 2+ categorias)
-                      if (_selectedCategoryIds.length >= 2) ...[
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: _isCategorySplitActive
-                                ? const Color(0xFFEFF6FF)
-                                : AppColors.background,
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: _isCategorySplitActive
-                                  ? AppColors.primaryLight
-                                  : AppColors.border,
-                            ),
+                      // Divisão opcional de estoque por categoria (categorias normais e/ou particulares deste item)
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: _splitByCategory
+                              ? const Color(0xFFEFF6FF)
+                              : AppColors.background,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: _splitByCategory
+                                ? AppColors.primaryLight
+                                : AppColors.border,
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(Icons.call_split, size: 18, color: AppColors.primary),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Separar estoque por categoria',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppColors.textPrimary,
-                                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.call_split, size: 18, color: AppColors.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Separar estoque por categoria',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.textPrimary,
                                         ),
-                                        Text(
-                                          'Divide o total entre cada categoria (ex: 500 Revisar + 500 PTH = 1.000).',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 11,
-                                            color: AppColors.textSecondary,
-                                          ),
+                                      ),
+                                      Text(
+                                        'Use categorias normais e/ou crie categorias particulares só para este item.',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          color: AppColors.textSecondary,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
-                                  Switch(
-                                    value: _splitByCategory,
-                                    onChanged: (val) {
-                                      setState(() {
-                                        _splitByCategory = val;
-                                        if (val) {
-                                          final currentTotal =
-                                              ProductModel.parseQuantity(_quantityController.text) ?? 0.0;
-                                          final orderedIds = _selectedCategoryIds.toList();
-                                          bool anyExistingNonZero = false;
-                                          for (final cid in orderedIds) {
-                                            final v = ProductModel.parseQuantity(
-                                                    _catQtyControllers[cid]?.text ?? '') ??
-                                                0.0;
-                                            if (v > 0) anyExistingNonZero = true;
+                                ),
+                                Switch(
+                                  value: _splitByCategory,
+                                  onChanged: (val) {
+                                    setState(() {
+                                      _splitByCategory = val;
+                                      if (val) {
+                                        final currentTotal =
+                                            ProductModel.parseQuantity(_quantityController.text) ?? 0.0;
+                                        if (_splitKeys.isEmpty) {
+                                          _splitKeys.addAll(_selectedCategoryIds);
+                                        }
+                                        bool anyExistingNonZero = false;
+                                        for (final key in _splitKeys) {
+                                          final v = ProductModel.parseQuantity(
+                                                  _catQtyControllers[key]?.text ?? '') ??
+                                              0.0;
+                                          if (v > 0) anyExistingNonZero = true;
+                                        }
+                                        for (int i = 0; i < _splitKeys.length; i++) {
+                                          final key = _splitKeys[i];
+                                          if (!anyExistingNonZero) {
+                                            final ctrl = _controllerForCategory(key);
+                                            ctrl.text = ProductModel.formatQuantity(
+                                              i == 0 ? currentTotal : 0,
+                                            );
+                                          } else {
+                                            _controllerForCategory(key, initial: 0);
                                           }
-                                          for (int i = 0; i < orderedIds.length; i++) {
-                                            final cid = orderedIds[i];
-                                            if (!anyExistingNonZero) {
-                                              final ctrl = _controllerForCategory(cid);
-                                              ctrl.text = ProductModel.formatQuantity(
-                                                i == 0 ? currentTotal : 0,
-                                              );
-                                            } else {
-                                              _controllerForCategory(cid, initial: 0);
-                                            }
-                                          }
-                                          _syncTotalFromSplit();
-                                        } else {
+                                        }
+                                        _syncTotalFromSplit();
+                                      } else {
+                                        if (_splitKeys.isNotEmpty) {
                                           final total = _computeSplitTotal();
                                           _quantityController.text =
                                               ProductModel.formatQuantity(total);
                                         }
-                                      });
-                                    },
+                                      }
+                                    });
+                                  },
+                                ),
+                              ],
+                            ),
+                            if (_splitByCategory) ...[
+                              const SizedBox(height: 10),
+                              const Divider(height: 1, color: AppColors.border),
+                              const SizedBox(height: 10),
+
+                              // Adicionar categoria particular (exclusiva deste item)
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _newLocalCategoryController,
+                                      textInputAction: TextInputAction.done,
+                                      onSubmitted: (_) => _addLocalSplitCategory(),
+                                      decoration: InputDecoration(
+                                        isDense: true,
+                                        filled: true,
+                                        fillColor: Colors.white,
+                                        hintText: 'Nova categoria particular (ex: Falta Gravar, Lote B...)',
+                                        hintStyle: GoogleFonts.inter(fontSize: 12),
+                                        contentPadding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 9),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 9),
+                                      minimumSize: const Size(0, 36),
+                                    ),
+                                    onPressed: _addLocalSplitCategory,
+                                    icon: const Icon(Icons.add, size: 16),
+                                    label: Text(
+                                      'Criar',
+                                      style: GoogleFonts.inter(
+                                          fontSize: 12, fontWeight: FontWeight.w700),
+                                    ),
                                   ),
                                 ],
                               ),
-                              if (_isCategorySplitActive) ...[
-                                const SizedBox(height: 10),
-                                const Divider(height: 1, color: AppColors.border),
-                                const SizedBox(height: 10),
-                                ..._selectedCategoryIds.map((cid) {
-                                  final catName =
-                                      InventoryService.instance.getCategoryNameById(cid);
-                                  final ctrl = _controllerForCategory(cid, initial: 0);
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 8),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          flex: 3,
-                                          child: Text(
-                                            catName,
-                                            style: GoogleFonts.inter(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: AppColors.textPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          flex: 2,
-                                          child: TextFormField(
-                                            controller: ctrl,
-                                            keyboardType: TextInputType.numberWithOptions(
-                                              decimal: _selectedUnit != 'un',
-                                            ),
-                                            inputFormatters: [
-                                              _selectedUnit == 'un'
-                                                  ? FilteringTextInputFormatter.digitsOnly
-                                                  : FilteringTextInputFormatter.allow(
-                                                      RegExp(r'[0-9.,]')),
-                                            ],
-                                            onChanged: (_) {
-                                              setState(() {
-                                                _syncTotalFromSplit();
-                                              });
-                                            },
-                                            decoration: InputDecoration(
-                                              isDense: true,
-                                              filled: true,
-                                              fillColor: Colors.white,
-                                              hintText: '0',
-                                              suffixText: _selectedUnit,
-                                              contentPadding: const EdgeInsets.symmetric(
-                                                  horizontal: 10, vertical: 9),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                              const SizedBox(height: 4),
+                              Text(
+                                'Categorias particulares existem somente dentro deste item e não aparecem na barra geral de categorias.',
+                                style: GoogleFonts.inter(
+                                  fontSize: 10.5,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+
+                              // Caso o usuário tenha desvinculado uma categoria normal da divisão, permite reincluir com 1 clique
+                              if (_selectedCategoryIds.any((cid) => !_splitKeys.contains(cid))) ...[
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: _selectedCategoryIds
+                                      .where((cid) => !_splitKeys.contains(cid))
+                                      .map((cid) {
+                                    final cName =
+                                        InventoryService.instance.getCategoryNameById(cid);
+                                    return ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      avatar: const Icon(Icons.add, size: 14),
+                                      label: Text(
+                                        'Incluir "$cName"',
+                                        style: GoogleFonts.inter(fontSize: 11),
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _splitKeys.add(cid);
+                                          _controllerForCategory(cid, initial: 0);
+                                          _syncTotalFromSplit();
+                                        });
+                                      },
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+
+                              const SizedBox(height: 10),
+                              if (_splitKeys.length < 2)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Text(
+                                    'Inclua pelo menos 2 categorias (normais ou particulares) para ativar a divisão.',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFFB45309),
                                     ),
-                                  );
-                                }),
+                                  ),
+                                ),
+
+                              ..._splitKeys.map((key) {
+                                final isLocal = ProductModel.isLocalSplitKey(key);
+                                final catName =
+                                    InventoryService.instance.getCategoryNameById(key);
+                                final ctrl = _controllerForCategory(key, initial: 0);
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        flex: 3,
+                                        child: Wrap(
+                                          spacing: 6,
+                                          crossAxisAlignment: WrapCrossAlignment.center,
+                                          children: [
+                                            Text(
+                                              catName,
+                                              style: GoogleFonts.inter(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppColors.textPrimary,
+                                              ),
+                                            ),
+                                            if (isLocal)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 5, vertical: 1.5),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFEDE9FE),
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  'Particular',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: const Color(0xFF6D28D9),
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        flex: 2,
+                                        child: TextFormField(
+                                          controller: ctrl,
+                                          keyboardType: TextInputType.numberWithOptions(
+                                            decimal: _selectedUnit != 'un',
+                                          ),
+                                          inputFormatters: [
+                                            _selectedUnit == 'un'
+                                                ? FilteringTextInputFormatter.digitsOnly
+                                                : FilteringTextInputFormatter.allow(
+                                                    RegExp(r'[0-9.,]')),
+                                          ],
+                                          onChanged: (_) {
+                                            setState(() {
+                                              _syncTotalFromSplit();
+                                            });
+                                          },
+                                          decoration: InputDecoration(
+                                            isDense: true,
+                                            filled: true,
+                                            fillColor: Colors.white,
+                                            hintText: '0',
+                                            suffixText: _selectedUnit,
+                                            contentPadding: const EdgeInsets.symmetric(
+                                                horizontal: 10, vertical: 9),
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: isLocal
+                                            ? 'Remover categoria particular'
+                                            : 'Remover da divisão (mantém no item)',
+                                        visualDensity: VisualDensity.compact,
+                                        icon: const Icon(Icons.close,
+                                            size: 16, color: AppColors.textMuted),
+                                        onPressed: () => _removeSplitKey(key),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }),
+                              if (_splitKeys.length >= 2)
                                 Align(
                                   alignment: Alignment.centerRight,
                                   child: Text(
@@ -1101,12 +1293,11 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                     ),
                                   ),
                                 ),
-                              ],
                             ],
-                          ),
+                          ],
                         ),
-                        const SizedBox(height: 16),
-                      ],
+                      ),
+                      const SizedBox(height: 16),
 
                       // Quantidade e Estoque Mínimo
                       Row(

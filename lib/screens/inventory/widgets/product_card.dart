@@ -377,7 +377,7 @@ class ProductCard extends StatelessWidget {
                     }
                   },
                   itemBuilder: (context) => [
-                    if (product.categoryIds.length >= 2)
+                    if (product.hasCategorySplit || product.categoryIds.length >= 2)
                       const PopupMenuItem(
                         value: 'transfer_categories',
                         child: Row(
@@ -557,15 +557,18 @@ class ProductCard extends StatelessWidget {
               ),
             ],
 
-            // Detalhe de Estoque Dividido por Categoria (ex: Revisar: 500 un | PTH: 500 un)
+            // Detalhe de Estoque Dividido por Categoria (normais e/ou particulares do item)
             if (product.hasCategorySplit) ...[
               const SizedBox(height: 6),
               Wrap(
                 spacing: 6,
                 runSpacing: 4,
-                children: product.categoryIds.map((cid) {
-                  final cName = categoryNameMap?[cid] ??
-                      InventoryService.instance.getCategoryNameById(cid);
+                children: product.splitCategoryKeys.map((cid) {
+                  final isLocal = ProductModel.isLocalSplitKey(cid);
+                  final cName = isLocal
+                      ? ProductModel.localSplitName(cid)
+                      : (categoryNameMap?[cid] ??
+                          InventoryService.instance.getCategoryNameById(cid));
                   final cQty = product.quantityForCategory(cid);
                   final isFilteredCat = activeCategoryId != null && activeCategoryId == cid;
                   return Container(
@@ -582,13 +585,23 @@ class ProductCard extends StatelessWidget {
                         width: isFilteredCat ? 1.4 : 1,
                       ),
                     ),
-                    child: Text(
-                      '$cName: ${ProductModel.formatQuantity(cQty, useThousandSeparator: true)} ${product.unitSymbol}',
-                      style: GoogleFonts.inter(
-                        fontSize: 10.5,
-                        fontWeight: isFilteredCat ? FontWeight.w800 : FontWeight.w700,
-                        color: const Color(0xFF6D28D9),
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isLocal) ...[
+                          const Icon(Icons.bookmark_outline,
+                              size: 11, color: Color(0xFF6D28D9)),
+                          const SizedBox(width: 3),
+                        ],
+                        Text(
+                          '$cName: ${ProductModel.formatQuantity(cQty, useThousandSeparator: true)} ${product.unitSymbol}',
+                          style: GoogleFonts.inter(
+                            fontSize: 10.5,
+                            fontWeight: isFilteredCat ? FontWeight.w800 : FontWeight.w700,
+                            color: const Color(0xFF6D28D9),
+                          ),
+                        ),
+                      ],
                     ),
                   );
                 }).toList(),
@@ -661,7 +674,7 @@ class ProductCard extends StatelessWidget {
               builder: (context) {
                 final bool showFilteredCatHighlight = product.hasCategorySplit &&
                     activeCategoryId != null &&
-                    product.categoryIds.contains(activeCategoryId);
+                    product.categoryQuantities.containsKey(activeCategoryId);
                 final double displayedQty = showFilteredCatHighlight
                     ? product.quantityForCategory(activeCategoryId!)
                     : product.quantity;

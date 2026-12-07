@@ -215,7 +215,9 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
     final headers = ['Código Interno', 'Nome do Produto', 'Qtd. Estoque'];
     final rows = reportItems.map((p) {
       final code = (p.internalCode ?? p.code ?? '').trim();
-      final isFilteredSplit = selectedCategoryIds.isNotEmpty && p.hasCategorySplit;
+      final isFilteredSplit = selectedCategoryIds.isNotEmpty &&
+          p.hasCategorySplit &&
+          selectedCategoryIds.any((cid) => p.categoryQuantities.containsKey(cid));
       final effQty = SectorReportDialog.effectiveReportQuantity(p, selectedCategoryIds);
       final qtyStr = isFilteredSplit
           ? '${ProductModel.formatQuantity(effQty)} ${p.unitSymbol} (Tot: ${ProductModel.formatQuantity(p.quantity)})'
@@ -911,7 +913,10 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                                   final code = (p.internalCode ?? p.code ?? '').trim();
                                                   final isFilteredSplit =
                                                       effectiveSelectedCategories.isNotEmpty &&
-                                                          p.hasCategorySplit;
+                                                          p.hasCategorySplit &&
+                                                          effectiveSelectedCategories.any(
+                                                            (cid) => p.categoryQuantities.containsKey(cid),
+                                                          );
                                                   final effQty = SectorReportDialog.effectiveReportQuantity(
                                                     p,
                                                     effectiveSelectedCategories,

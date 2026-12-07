@@ -939,9 +939,11 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                 child: Wrap(
                                   spacing: 5,
                                   runSpacing: 4,
-                                  children: prod.categoryIds.map((cid) {
-                                    final cName = catMap[cid] ??
-                                        InventoryService.instance.getCategoryNameById(cid);
+                                  children: prod.splitCategoryKeys.map((cid) {
+                                    final cName = ProductModel.isLocalSplitKey(cid)
+                                        ? ProductModel.localSplitName(cid)
+                                        : (catMap[cid] ??
+                                            InventoryService.instance.getCategoryNameById(cid));
                                     final cQty = prod.quantityForCategory(cid);
                                     return Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),

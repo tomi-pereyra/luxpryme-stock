@@ -206,7 +206,7 @@ class _GroupReportDialogState extends State<GroupReportDialog> {
       parts.add('[Compartilhada: ${row.sharedGroupNames.join(", ")}]');
     }
     if (row.product.hasCategorySplit) {
-      final splits = row.product.categoryIds.map((cid) {
+      final splits = row.product.splitCategoryKeys.map((cid) {
         final cName = InventoryService.instance.getCategoryNameById(cid);
         final cQty = ProductModel.formatQuantity(row.product.quantityForCategory(cid));
         return '$cName: $cQty';

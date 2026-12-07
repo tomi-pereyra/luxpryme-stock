@@ -18,10 +18,9 @@ class CategoryStockDialogs {
     String? preferredCategoryId,
     bool requirePositiveStock = false,
   }) async {
-    final ids = <String>[
-      ...product.categoryIds,
-      ...product.categoryQuantities.keys.where((k) => !product.categoryIds.contains(k)),
-    ];
+    final ids = product.hasCategorySplit
+        ? List<String>.from(product.splitCategoryKeys)
+        : List<String>.from(product.categoryIds);
     if (ids.isEmpty) return null;
 
     // Coloca a categoria atualmente filtrada (se houver) no topo para agilizar
@@ -30,8 +29,12 @@ class CategoryStockDialogs {
       ids.insert(0, preferredCategoryId);
     }
 
-    String resolveName(String cid) =>
-        categoryNameMap?[cid] ?? InventoryService.instance.getCategoryNameById(cid);
+    String resolveName(String cid) {
+      if (ProductModel.isLocalSplitKey(cid)) {
+        return ProductModel.localSplitName(cid);
+      }
+      return categoryNameMap?[cid] ?? InventoryService.instance.getCategoryNameById(cid);
+    }
 
     return showDialog<({String categoryId, String categoryName})>(
       context: context,
@@ -78,6 +81,7 @@ class CategoryStockDialogs {
                 ),
                 const SizedBox(height: 12),
                 ...ids.map((cid) {
+                  final isLocal = ProductModel.isLocalSplitKey(cid);
                   final catName = resolveName(cid);
                   final catQty = product.quantityForCategory(cid);
                   final isPreferred = cid == preferredCategoryId;
@@ -106,22 +110,46 @@ class CategoryStockDialogs {
                         child: Row(
                           children: [
                             Icon(
-                              Icons.label_outline,
+                              isLocal ? Icons.bookmark_outline : Icons.label_outline,
                               size: 18,
-                              color: disabled ? AppColors.textMuted : AppColors.primary,
+                              color: disabled
+                                  ? AppColors.textMuted
+                                  : (isLocal ? const Color(0xFF7C3AED) : AppColors.primary),
                             ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    catName,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: disabled ? AppColors.textMuted : AppColors.textPrimary,
-                                    ),
+                                  Wrap(
+                                    spacing: 6,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        catName,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: disabled ? AppColors.textMuted : AppColors.textPrimary,
+                                        ),
+                                      ),
+                                      if (isLocal)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEDE9FE),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            'Particular',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: const Color(0xFF6D28D9),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                   if (isPreferred)
                                     Text(
@@ -180,11 +208,14 @@ class CategoryStockDialogs {
     Map<String, String>? categoryNameMap,
   }) async {
     final liveProduct = InventoryService.instance.getProductById(product.id) ?? product;
-    if (liveProduct.categoryIds.length < 2) {
+    final availableKeys = liveProduct.hasCategorySplit
+        ? liveProduct.splitCategoryKeys
+        : liveProduct.categoryIds;
+    if (availableKeys.length < 2) {
       AppSnackBar.show(
         context,
         backgroundColor: AppColors.stockZero,
-        message: 'Adicione pelo menos 2 categorias ao item para transferir saldo entre elas.',
+        message: 'Adicione pelo menos 2 categorias (normais ou particulares) ao item para transferir saldo entre elas.',
       );
       return false;
     }
@@ -223,10 +254,16 @@ class _TransferBetweenCategoriesDialogState
   bool _isSaving = false;
   String? _errorMessage;
 
-  List<String> get _catIds => widget.product.categoryIds;
+  List<String> get _catIds => widget.product.hasCategorySplit
+      ? widget.product.splitCategoryKeys
+      : widget.product.categoryIds;
 
-  String _catName(String cid) =>
-      widget.categoryNameMap?[cid] ?? InventoryService.instance.getCategoryNameById(cid);
+  String _catName(String cid) {
+    if (ProductModel.isLocalSplitKey(cid)) {
+      return ProductModel.localSplitName(cid);
+    }
+    return widget.categoryNameMap?[cid] ?? InventoryService.instance.getCategoryNameById(cid);
+  }
 
   double _availableIn(String cid) {
     if (widget.product.hasCategorySplit) {

@@ -25,6 +25,14 @@ class ProductModel {
   static const String unitTagSuffix = '__';
   static const String qtyTagPrefix = '__qty:';
   static const String minQtyTagPrefix = '__minqty:';
+  static const String localCategoryPrefix = '__local__:';
+
+  static bool isLocalSplitKey(String key) => key.startsWith(localCategoryPrefix);
+
+  static String localSplitKey(String name) => '$localCategoryPrefix${name.trim()}';
+
+  static String localSplitName(String key) =>
+      isLocalSplitKey(key) ? key.substring(localCategoryPrefix.length) : key;
 
   static const List<String> supportedUnits = ['un', 'K', 'M', 'L'];
 
@@ -131,8 +139,27 @@ class ProductModel {
   /// Indica se este card representa a consolidação (soma) de múltiplos estoques separados do mesmo produto na aba "Todas"
   bool get hasSeparateSectorStocks => splitStocks.length > 1;
 
-  /// Indica se o estoque deste item está dividido entre 2 ou mais categorias.
-  bool get hasCategorySplit => categoryQuantities.isNotEmpty && categoryIds.length >= 2;
+  /// Indica se o estoque deste item está dividido entre 2 ou mais categorias
+  /// (normais da fábrica, particulares do item, ou uma combinação de ambas).
+  bool get hasCategorySplit => categoryQuantities.length >= 2;
+
+  /// Chaves ordenadas da divisão de estoque (categorias normais primeiro na ordem do item,
+  /// seguidas das categorias particulares criadas dentro do item).
+  List<String> get splitCategoryKeys {
+    if (categoryQuantities.isEmpty) return const [];
+    final ordered = <String>[];
+    for (final cid in categoryIds) {
+      if (categoryQuantities.containsKey(cid) && !ordered.contains(cid)) {
+        ordered.add(cid);
+      }
+    }
+    for (final k in categoryQuantities.keys) {
+      if (!ordered.contains(k)) {
+        ordered.add(k);
+      }
+    }
+    return ordered;
+  }
 
   /// Soma arredondada (3 casas) de um mapa de quantidades por categoria.
   static double sumCategoryQuantities(Map<String, double> map) {
@@ -143,10 +170,11 @@ class ProductModel {
     return (total * 1000).roundToDouble() / 1000;
   }
 
-  /// Retorna a quantidade deste item pertencente a [categoryId].
-  /// Se não houver divisão por categoria ativa, retorna o saldo total caso o item pertença à categoria.
+  /// Retorna a quantidade deste item pertencente a [categoryId] (normal ou particular).
+  /// Se [categoryId] for uma categoria normal vinculada ao item mas NÃO for um balde da divisão
+  /// (ex: item dividido apenas em categorias particulares internas), retorna o saldo total do item.
   double quantityForCategory(String categoryId) {
-    if (hasCategorySplit) {
+    if (hasCategorySplit && categoryQuantities.containsKey(categoryId)) {
       final raw = categoryQuantities[categoryId] ?? 0.0;
       return (raw * 1000).roundToDouble() / 1000;
     }
@@ -157,11 +185,23 @@ class ProductModel {
   double quantityForCategories(Iterable<String> filterCategoryIds) {
     if (!hasCategorySplit) return quantity;
     double sum = 0;
+    bool matchedSplitBucket = false;
+    bool matchedWholeItemCategory = false;
     final seen = <String>{};
     for (final cid in filterCategoryIds) {
-      if (seen.add(cid)) {
+      if (!seen.add(cid)) continue;
+      if (categoryQuantities.containsKey(cid)) {
+        matchedSplitBucket = true;
         sum += categoryQuantities[cid] ?? 0.0;
+      } else if (categoryIds.contains(cid)) {
+        matchedWholeItemCategory = true;
       }
+    }
+    if (matchedWholeItemCategory && !matchedSplitBucket) {
+      return quantity;
+    }
+    if (matchedWholeItemCategory && matchedSplitBucket) {
+      return quantity;
     }
     return (sum * 1000).roundToDouble() / 1000;
   }
@@ -380,8 +420,12 @@ class ProductModel {
     final normLoc = normalizeSearchText(location ?? '');
     final normNotes = normalizeSearchText(notes ?? '');
     final normCatNames = (categoryNames ?? []).map(normalizeSearchText).join(' ');
+    final normLocalCats = categoryQuantities.keys
+        .where(isLocalSplitKey)
+        .map((k) => normalizeSearchText(localSplitName(k)))
+        .join(' ');
 
-    final fullText = '$normName $normIntCode $normMfgCode $normCode $normBarcode $normSubcats $normSubcat $normLoc $normNotes $normCatNames';
+    final fullText = '$normName $normIntCode $normMfgCode $normCode $normBarcode $normSubcats $normSubcat $normLoc $normNotes $normCatNames $normLocalCats';
     final words = fullText.split(RegExp(r"""[\s\-_/\\,.;:()\[\]"'&]+""")).where((w) => w.isNotEmpty).toList();
 
     return tokens.every((token) {
@@ -713,7 +757,7 @@ class ProductModel {
     var resolvedQty = (tagQty != null && (tagQty.roundToDouble() - rawMapQty).abs() <= 1.0)
         ? tagQty
         : rawMapQty;
-    if (parsedCatQuantities.isNotEmpty && parsedCategoryIds.length >= 2) {
+    if (parsedCatQuantities.length >= 2) {
       resolvedQty = sumCategoryQuantities(parsedCatQuantities);
     }
     final resolvedMinQty = (tagMinQty != null && (tagMinQty.roundToDouble() - rawMapMinQty).abs() <= 1.0)

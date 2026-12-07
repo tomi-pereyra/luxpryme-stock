@@ -1918,5 +1918,74 @@ void main() {
       expect(onlyLow.single.items.length, equals(2));
       expect(onlyLow.single.items.first.sharedGroupNames, equals(['Placa Slim 500']));
     });
+
+    test('Categorias particulares criadas dentro do item dividem saldo sem poluir categorias globais', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+      final initialGlobalCatCount = service.currentCategories.length;
+
+      final kGravar = ProductModel.localSplitKey('Falta Gravar PIC');
+      final kRevisao = ProductModel.localSplitKey('Revisão Final');
+
+      final prod = ProductModel(
+        id: 'prod-private-split-1',
+        name: 'Placa Slim Especial',
+        internalCode: 'PRIV-001',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat_placas'], // apenas 1 categoria normal!
+        categoryQuantities: {kGravar: 400, kRevisao: 600},
+        quantity: 1000,
+      );
+      await service.createProduct(prod);
+
+      expect(prod.hasCategorySplit, isTrue);
+      expect(prod.splitCategoryKeys, equals([kGravar, kRevisao]));
+      expect(service.getCategoryNameById(kGravar), equals('Falta Gravar PIC'));
+      expect(prod.matchesSearch('falta gravar'), isTrue);
+
+      // Categorias particulares NÃO entram na lista global de categorias
+      expect(service.currentCategories.length, equals(initialGlobalCatCount));
+
+      // Filtrar relatório pela categoria normal 'cat_placas' (que não é balde) retorna o total 1000
+      expect(
+        SectorReportDialog.effectiveReportQuantity(prod, {'cat_placas'}),
+        equals(1000),
+      );
+
+      // Ajuste -1 na categoria particular
+      final afterMinus = await service.quickAdjustUnit(
+        product: prod,
+        delta: -1,
+        categoryId: kGravar,
+        categoryName: 'Falta Gravar PIC',
+      );
+      expect(afterMinus, equals(999));
+      expect(service.getProductById(prod.id)!.quantityForCategory(kGravar), equals(399));
+
+      // Transferência de 1 un entre duas categorias particulares (sem PIN)
+      final afterDirectTransfer = await service.transferBetweenCategories(
+        productId: prod.id,
+        fromCategoryId: kGravar,
+        toCategoryId: kRevisao,
+        amount: 1,
+      );
+      expect(afterDirectTransfer.quantity, equals(999));
+      expect(afterDirectTransfer.quantityForCategory(kGravar), equals(398));
+      expect(afterDirectTransfer.quantityForCategory(kRevisao), equals(601));
+      // categoryIds continua contendo apenas categorias normais (nunca '__local__:')
+      expect(afterDirectTransfer.categoryIds, equals(['cat_placas']));
+
+      // Transferência grande (> 1) com PIN
+      final afterPinTransfer = await service.transferBetweenCategories(
+        productId: prod.id,
+        fromCategoryId: kGravar,
+        toCategoryId: kRevisao,
+        amount: 98,
+        pin: '2026',
+      );
+      expect(afterPinTransfer.quantityForCategory(kGravar), equals(300));
+      expect(afterPinTransfer.quantityForCategory(kRevisao), equals(699));
+      expect(afterPinTransfer.quantity, equals(999));
+    });
   });
 }

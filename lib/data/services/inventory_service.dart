@@ -117,8 +117,11 @@ class InventoryService {
     _itemsByGroupIdCache = null;
   }
 
-  /// Resolve nome da categoria por ID (O(N) curto, fallback seguro)
+  /// Resolve nome da categoria por ID (suporta categorias normais e particulares '__local__:')
   String getCategoryNameById(String categoryId) {
+    if (ProductModel.isLocalSplitKey(categoryId)) {
+      return ProductModel.localSplitName(categoryId);
+    }
     for (final c in _localCategories) {
       if (c.id == categoryId) return c.name;
     }
@@ -2747,10 +2750,7 @@ class InventoryService {
       }
       resolvedCatName ??= getCategoryNameById(targetCatId);
       final nextMap = Map<String, double>.from(liveProduct.categoryQuantities);
-      // Garante presença de todas as categorias atuais do produto
-      for (final cid in liveProduct.categoryIds) {
-        nextMap.putIfAbsent(cid, () => 0.0);
-      }
+      nextMap.putIfAbsent(targetCatId, () => 0.0);
       final prevCatQty = nextMap[targetCatId] ?? 0.0;
       final nextCatQty = ((prevCatQty + cleanDelta) * 1000).roundToDouble() / 1000;
       if (nextCatQty < 0) {
@@ -2894,18 +2894,28 @@ class InventoryService {
     // Relê o estado mais recente em memória após qualquer await de PIN
     final liveProduct = getProductById(productId) ?? authTarget;
     final List<String> updatedCatIds = List<String>.from(liveProduct.categoryIds);
-    if (!updatedCatIds.contains(fromCategoryId)) updatedCatIds.add(fromCategoryId);
-    if (!updatedCatIds.contains(toCategoryId)) updatedCatIds.add(toCategoryId);
+    // Apenas categorias normais (não particulares '__local__:') pertencem a categoryIds
+    if (!ProductModel.isLocalSplitKey(fromCategoryId) &&
+        !updatedCatIds.contains(fromCategoryId)) {
+      updatedCatIds.add(fromCategoryId);
+    }
+    if (!ProductModel.isLocalSplitKey(toCategoryId) &&
+        !updatedCatIds.contains(toCategoryId)) {
+      updatedCatIds.add(toCategoryId);
+    }
 
     final Map<String, double> nextMap;
     if (liveProduct.hasCategorySplit) {
       nextMap = Map<String, double>.from(liveProduct.categoryQuantities);
-      for (final cid in updatedCatIds) {
-        nextMap.putIfAbsent(cid, () => 0.0);
-      }
+      nextMap.putIfAbsent(fromCategoryId, () => 0.0);
+      nextMap.putIfAbsent(toCategoryId, () => 0.0);
     } else {
       // Ativa a divisão por categoria colocando o saldo atual na categoria de origem antes de transferir
-      nextMap = {for (final cid in updatedCatIds) cid: 0.0};
+      nextMap = {
+        for (final cid in updatedCatIds) cid: 0.0,
+        fromCategoryId: 0.0,
+        toCategoryId: 0.0,
+      };
       nextMap[fromCategoryId] = liveProduct.quantity;
     }
 
@@ -3150,9 +3160,7 @@ class InventoryService {
         }
         resolvedCatName ??= getCategoryNameById(targetCatId);
         final nextMap = Map<String, double>.from(liveProduct.categoryQuantities);
-        for (final cid in liveProduct.categoryIds) {
-          nextMap.putIfAbsent(cid, () => 0.0);
-        }
+        nextMap.putIfAbsent(targetCatId, () => 0.0);
         final prevCatQty = nextMap[targetCatId] ?? 0.0;
         final nextCatQty = ((prevCatQty + delta) * 1000).roundToDouble() / 1000;
         if (nextCatQty < 0) {
