@@ -183,9 +183,14 @@ CREATE TABLE IF NOT EXISTS public.product_groups (
     description TEXT,
     master_category TEXT NOT NULL DEFAULT 'eletronica',
     color TEXT NOT NULL DEFAULT '#2563EB',
+    min_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
+    suggested_purchase_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+ALTER TABLE public.product_groups ADD COLUMN IF NOT EXISTS min_quantity DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE public.product_groups ADD COLUMN IF NOT EXISTS suggested_purchase_quantity DOUBLE PRECISION NOT NULL DEFAULT 0;
 
 CREATE TABLE IF NOT EXISTS public.product_group_items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

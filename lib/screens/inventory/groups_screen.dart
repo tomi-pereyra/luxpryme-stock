@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/widgets/app_snackbar.dart';
@@ -10,6 +11,7 @@ import '../../data/services/inventory_service.dart';
 import 'widgets/add_to_cart_dialog.dart';
 import 'widgets/cart_modal.dart';
 import 'widgets/category_stock_dialogs.dart';
+import 'widgets/group_report_dialog.dart';
 
 class GroupsScreen extends StatefulWidget {
   final String? initialGroupId;
@@ -29,7 +31,13 @@ class _GroupsScreenState extends State<GroupsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   late String _selectedSectorId;
+  bool _onlyBelowMin = false;
   String? _highlightedGroupId;
+
+  Color _groupSectorColor(ProductGroupModel group) {
+    if (group.masterCategory == 'todas') return AppColors.primary;
+    return InventoryService.instance.getMasterCategoryById(group.masterCategory).color;
+  }
   late final Stream<List<ProductGroupModel>> _groupsStream;
   late final Stream<List<ProductGroupItemModel>> _groupItemsStream;
   late final Stream<List<ProductModel>> _productsStream;
@@ -227,6 +235,15 @@ class _GroupsScreenState extends State<GroupsScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Relatório Detalhado de Grupos (PDF / Compra)',
+            icon: const Icon(Icons.assessment_outlined),
+            onPressed: () => GroupReportDialog.show(
+              context,
+              initialSectorId: _selectedSectorId,
+              initialOnlyBelowMin: _onlyBelowMin,
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: ElevatedButton.icon(
@@ -281,12 +298,31 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         list.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
                       }
 
-                      // Filtra grupos por setor e busca
+                      // Calcula total por grupo para suportar filtro "Abaixo do Mínimo"
+                      final Map<String, double> groupTotals = {};
+                      int belowMinCount = 0;
+                      for (final g in allGroups) {
+                        double sum = 0;
+                        final seen = <String>{};
+                        for (final l in (linksByGroup[g.id] ?? const <ProductGroupItemModel>[])) {
+                          if (!seen.add(l.productId)) continue;
+                          final p = productById[l.productId];
+                          if (p != null && !p.isArchived) sum += p.quantity;
+                        }
+                        sum = (sum * 1000).roundToDouble() / 1000;
+                        groupTotals[g.id] = sum;
+                        if (g.isBelowMinStock(sum)) belowMinCount++;
+                      }
+
+                      // Filtra grupos por setor, estoque mínimo e busca
                       final normQuery = ProductModel.normalizeSearchText(_searchQuery);
                       final filteredGroups = allGroups.where((g) {
                         if (_selectedSectorId != 'todas' &&
                             g.masterCategory != 'todas' &&
                             g.masterCategory.toLowerCase() != _selectedSectorId.toLowerCase()) {
+                          return false;
+                        }
+                        if (_onlyBelowMin && !g.isBelowMinStock(groupTotals[g.id] ?? 0)) {
                           return false;
                         }
                         if (normQuery.isEmpty) return true;
@@ -337,10 +373,39 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                           padding: const EdgeInsets.only(right: 8),
                                           child: ChoiceChip(
                                             label: Text('Todos (${allGroups.length})'),
-                                            selected: _selectedSectorId == 'todas',
+                                            selected: _selectedSectorId == 'todas' && !_onlyBelowMin,
                                             selectedColor: AppColors.primaryContainer,
-                                            onSelected: (_) =>
-                                                setState(() => _selectedSectorId = 'todas'),
+                                            onSelected: (_) => setState(() {
+                                              _selectedSectorId = 'todas';
+                                              _onlyBelowMin = false;
+                                            }),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 8),
+                                          child: FilterChip(
+                                            avatar: Icon(
+                                              Icons.warning_amber_rounded,
+                                              size: 15,
+                                              color: _onlyBelowMin
+                                                  ? AppColors.stockZero
+                                                  : const Color(0xFFD97706),
+                                            ),
+                                            label: Text('Abaixo do Mínimo ($belowMinCount)'),
+                                            selected: _onlyBelowMin,
+                                            selectedColor: const Color(0xFFFEE2E2),
+                                            checkmarkColor: AppColors.stockZero,
+                                            labelStyle: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: _onlyBelowMin
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w600,
+                                              color: _onlyBelowMin
+                                                  ? AppColors.stockZero
+                                                  : AppColors.textPrimary,
+                                            ),
+                                            onSelected: (v) =>
+                                                setState(() => _onlyBelowMin = v),
                                           ),
                                         ),
                                         ...masterCats.map((mc) {
@@ -501,6 +566,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
     final sectorName = group.masterCategory == 'todas'
         ? 'Todos os Setores'
         : InventoryService.instance.getMasterCategoryName(group.masterCategory);
+    final sectorColor = _groupSectorColor(group);
+    final isBelowMin = group.isBelowMinStock(totalPotential);
 
     return Card(
       elevation: isHighlighted ? 2 : 0,
@@ -508,8 +575,10 @@ class _GroupsScreenState extends State<GroupsScreen> {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
-          color: isHighlighted ? group.color : AppColors.border,
-          width: isHighlighted ? 2 : 1,
+          color: isBelowMin
+              ? AppColors.stockZero.withValues(alpha: 0.65)
+              : (isHighlighted ? sectorColor : AppColors.border),
+          width: (isHighlighted || isBelowMin) ? 1.8 : 1,
         ),
       ),
       child: Column(
@@ -519,7 +588,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: group.color.withValues(alpha: 0.06),
+              color: isBelowMin
+                  ? const Color(0xFFFEF2F2)
+                  : sectorColor.withValues(alpha: 0.06),
               border: Border(bottom: BorderSide(color: AppColors.border)),
             ),
             child: Wrap(
@@ -534,10 +605,10 @@ class _GroupsScreenState extends State<GroupsScreen> {
                     Container(
                       padding: const EdgeInsets.all(9),
                       decoration: BoxDecoration(
-                        color: group.color.withValues(alpha: 0.14),
+                        color: sectorColor.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(Icons.workspaces_outlined, color: group.color, size: 22),
+                      child: Icon(Icons.workspaces_outlined, color: sectorColor, size: 22),
                     ),
                     const SizedBox(width: 12),
                     ConstrainedBox(
@@ -561,7 +632,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: group.color.withValues(alpha: 0.12),
+                                  color: sectorColor.withValues(alpha: 0.12),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
@@ -569,10 +640,26 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                   style: GoogleFonts.inter(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w700,
-                                    color: group.color,
+                                    color: sectorColor,
                                   ),
                                 ),
                               ),
+                              if (isBelowMin)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.stockZero,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'ABAIXO DO MÍNIMO',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                           if (group.description != null && group.description!.isNotEmpty)
@@ -584,6 +671,60 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                   fontSize: 12,
                                   color: AppColors.textSecondary,
                                 ),
+                              ),
+                            ),
+                          if (group.minQuantity > 0 || group.suggestedPurchaseQuantity > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 5),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                children: [
+                                  if (group.minQuantity > 0)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(5),
+                                        border: Border.all(color: AppColors.border),
+                                      ),
+                                      child: Text(
+                                        'Mínimo: ${ProductModel.formatQuantity(group.minQuantity, useThousandSeparator: true)} un',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: isBelowMin
+                                              ? AppColors.stockZero
+                                              : AppColors.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                  if (group.suggestedPurchaseQuantity > 0)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: isBelowMin
+                                            ? const Color(0xFFFEF3C7)
+                                            : Colors.white,
+                                        borderRadius: BorderRadius.circular(5),
+                                        border: Border.all(
+                                          color: isBelowMin
+                                              ? const Color(0xFFF59E0B)
+                                              : AppColors.border,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        'Compra sugerida: ${ProductModel.formatQuantity(group.suggestedPurchaseQuantity, useThousandSeparator: true)} un',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: isBelowMin
+                                              ? const Color(0xFFB45309)
+                                              : AppColors.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                         ],
@@ -603,7 +744,11 @@ class _GroupsScreenState extends State<GroupsScreen> {
                       decoration: BoxDecoration(
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: group.color.withValues(alpha: 0.4)),
+                        border: Border.all(
+                          color: isBelowMin
+                              ? AppColors.stockZero.withValues(alpha: 0.5)
+                              : sectorColor.withValues(alpha: 0.4),
+                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -614,7 +759,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                               fontSize: 9.5,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.6,
-                              color: group.color,
+                              color: isBelowMin ? AppColors.stockZero : sectorColor,
                             ),
                           ),
                           Text(
@@ -622,9 +767,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
                             style: GoogleFonts.inter(
                               fontSize: 20,
                               fontWeight: FontWeight.w800,
-                              color: totalPotential > 0
-                                  ? AppColors.stockNormal
-                                  : AppColors.stockZero,
+                              color: (isBelowMin || totalPotential <= 0)
+                                  ? AppColors.stockZero
+                                  : AppColors.stockNormal,
                             ),
                           ),
                           Text(
@@ -732,7 +877,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                   Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                                     decoration: BoxDecoration(
-                                      color: group.color.withValues(alpha: 0.14),
+                                      color: sectorColor.withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(5),
                                     ),
                                     child: Text(
@@ -740,7 +885,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                       style: GoogleFonts.inter(
                                         fontSize: 10.5,
                                         fontWeight: FontWeight.w800,
-                                        color: group.color,
+                                        color: sectorColor,
                                       ),
                                     ),
                                   ),
@@ -899,21 +1044,11 @@ class _GroupFormDialog extends StatefulWidget {
 }
 
 class _GroupFormDialogState extends State<_GroupFormDialog> {
-  static const List<String> _palette = [
-    '#2563EB',
-    '#7C3AED',
-    '#059669',
-    '#D97706',
-    '#DC2626',
-    '#0284C7',
-    '#4F46E5',
-    '#0F766E',
-  ];
-
   late final TextEditingController _nameController;
   late final TextEditingController _descController;
+  late final TextEditingController _minQtyController;
+  late final TextEditingController _purchaseQtyController;
   late String _selectedSector;
-  late String _selectedColorHex;
   bool _isSaving = false;
   String? _error;
 
@@ -925,14 +1060,25 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
     final g = widget.groupToEdit;
     _nameController = TextEditingController(text: g?.name ?? '');
     _descController = TextEditingController(text: g?.description ?? '');
+    _minQtyController = TextEditingController(
+      text: g != null && g.minQuantity > 0
+          ? ProductModel.formatQuantity(g.minQuantity)
+          : '',
+    );
+    _purchaseQtyController = TextEditingController(
+      text: g != null && g.suggestedPurchaseQuantity > 0
+          ? ProductModel.formatQuantity(g.suggestedPurchaseQuantity)
+          : '',
+    );
     _selectedSector = g?.masterCategory ?? widget.defaultSectorId;
-    _selectedColorHex = g?.colorHex ?? _palette.first;
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _descController.dispose();
+    _minQtyController.dispose();
+    _purchaseQtyController.dispose();
     super.dispose();
   }
 
@@ -942,6 +1088,21 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
       setState(() => _error = 'Digite um nome para o grupo.');
       return;
     }
+
+    final minText = _minQtyController.text.trim();
+    final minQty = minText.isEmpty ? 0.0 : ProductModel.parseQuantity(minText);
+    if (minQty == null || minQty < 0) {
+      setState(() => _error = 'Quantidade mínima inválida.');
+      return;
+    }
+
+    final purchaseText = _purchaseQtyController.text.trim();
+    final purchaseQty = purchaseText.isEmpty ? 0.0 : ProductModel.parseQuantity(purchaseText);
+    if (purchaseQty == null || purchaseQty < 0) {
+      setState(() => _error = 'Quantidade sugerida de compra inválida.');
+      return;
+    }
+
     setState(() {
       _isSaving = true;
       _error = null;
@@ -955,7 +1116,8 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
             description: _descController.text.trim().isEmpty ? null : _descController.text.trim(),
             clearDescription: _descController.text.trim().isEmpty,
             masterCategory: _selectedSector,
-            colorHex: _selectedColorHex,
+            minQuantity: minQty,
+            suggestedPurchaseQuantity: purchaseQty,
           ),
         );
       } else {
@@ -963,7 +1125,8 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
           name: name,
           description: _descController.text.trim().isEmpty ? null : _descController.text.trim(),
           masterCategory: _selectedSector,
-          colorHex: _selectedColorHex,
+          minQuantity: minQty,
+          suggestedPurchaseQuantity: purchaseQty,
         );
       }
       if (mounted) {
@@ -997,7 +1160,7 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
         style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w800),
       ),
       content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
+        constraints: const BoxConstraints(maxWidth: 460),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1021,8 +1184,38 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
                 ),
               ),
               const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _minQtyController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Estoque Mínimo',
+                        hintText: 'Ex: 100',
+                        suffixText: 'un',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _purchaseQtyController,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: 'Qtd. Sugerida Compra',
+                        hintText: 'Ex: 500',
+                        suffixText: 'un',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               Text(
-                'Setor Principal:',
+                'Setor (a cor do grupo segue automaticamente a cor do setor):',
                 style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 6),
@@ -1033,6 +1226,11 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
                   ...masterCats.map((mc) {
                     final sel = _selectedSector.toLowerCase() == mc.id.toLowerCase();
                     return ChoiceChip(
+                      avatar: Icon(
+                        mc.icon,
+                        size: 15,
+                        color: sel ? mc.color : AppColors.textSecondary,
+                      ),
                       label: Text(mc.name),
                       selected: sel,
                       selectedColor: mc.color.withValues(alpha: 0.16),
@@ -1045,39 +1243,6 @@ class _GroupFormDialogState extends State<_GroupFormDialog> {
                     onSelected: (_) => setState(() => _selectedSector = 'todas'),
                   ),
                 ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Cor de identificação:',
-                style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _palette.map((hex) {
-                  final color = Color(int.parse('FF${hex.replaceFirst('#', '')}', radix: 16));
-                  final sel = _selectedColorHex.toLowerCase() == hex.toLowerCase();
-                  return InkWell(
-                    onTap: () => setState(() => _selectedColorHex = hex),
-                    borderRadius: BorderRadius.circular(20),
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: sel ? Colors.black87 : Colors.transparent,
-                          width: 2.5,
-                        ),
-                      ),
-                      child: sel
-                          ? const Icon(Icons.check, size: 16, color: Colors.white)
-                          : null,
-                    ),
-                  );
-                }).toList(),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 10),
@@ -1213,6 +1378,9 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
     final visibleList = _searchQuery.trim().isEmpty && filtered.length > 150
         ? filtered.take(150).toList()
         : filtered;
+    final groupSectorColor = widget.group.masterCategory == 'todas'
+        ? AppColors.primary
+        : InventoryService.instance.getMasterCategoryById(widget.group.masterCategory).color;
 
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -1226,7 +1394,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.playlist_add, color: widget.group.color, size: 24),
+                  Icon(Icons.playlist_add, color: groupSectorColor, size: 24),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -1312,7 +1480,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
 
                             return Container(
                               color: isSelected
-                                  ? widget.group.color.withValues(alpha: 0.06)
+                                  ? groupSectorColor.withValues(alpha: 0.06)
                                   : Colors.white,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                               child: Column(

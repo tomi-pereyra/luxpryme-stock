@@ -6,8 +6,10 @@ import 'package:luxpryme_stock/data/models/operator_pin_model.dart';
 import 'package:luxpryme_stock/data/models/stock_conflict_model.dart';
 import 'package:luxpryme_stock/data/models/stock_movement_model.dart';
 import 'package:luxpryme_stock/data/models/cart_item_model.dart';
+import 'package:luxpryme_stock/data/models/product_group_model.dart';
 import 'package:luxpryme_stock/data/services/inventory_service.dart';
 import 'package:luxpryme_stock/data/services/local_cache_service.dart';
+import 'package:luxpryme_stock/screens/inventory/widgets/group_report_dialog.dart';
 import 'package:luxpryme_stock/screens/inventory/widgets/sector_report_dialog.dart';
 
 void main() {
@@ -1812,6 +1814,109 @@ void main() {
         ),
         throwsException,
       );
+    });
+
+    test('Relatório detalhado de grupos: filtra abaixo do estoque mínimo e expõe itens + compra sugerida', () {
+      final groups = [
+        const ProductGroupModel(
+          id: 'g-low',
+          name: 'Placa Slim 300',
+          masterCategory: 'eletronica',
+          minQuantity: 150,
+          suggestedPurchaseQuantity: 400,
+        ),
+        const ProductGroupModel(
+          id: 'g-ok',
+          name: 'Placa Slim 500',
+          masterCategory: 'eletronica',
+          minQuantity: 100,
+          suggestedPurchaseQuantity: 300,
+        ),
+      ];
+
+      final products = [
+        const ProductModel(
+          id: 'p-pci',
+          name: 'PCI Virgem REV02',
+          internalCode: '1000',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 80,
+        ),
+        const ProductModel(
+          id: 'p-smd-300',
+          name: 'Slim 300 - Só SMD',
+          internalCode: '1001',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 40,
+        ),
+        const ProductModel(
+          id: 'p-smd-500',
+          name: 'Slim 500 - Só SMD',
+          internalCode: '1002',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 60,
+        ),
+      ];
+
+      final links = [
+        const ProductGroupItemModel(
+          id: 'l1',
+          groupId: 'g-low',
+          productId: 'p-pci',
+          stageLabel: 'PCI Virgem',
+          sortOrder: 0,
+        ),
+        const ProductGroupItemModel(
+          id: 'l2',
+          groupId: 'g-low',
+          productId: 'p-smd-300',
+          stageLabel: 'Só SMD',
+          sortOrder: 1,
+        ),
+        const ProductGroupItemModel(
+          id: 'l3',
+          groupId: 'g-ok',
+          productId: 'p-pci',
+          stageLabel: 'PCI Virgem',
+          sortOrder: 0,
+        ),
+        const ProductGroupItemModel(
+          id: 'l4',
+          groupId: 'g-ok',
+          productId: 'p-smd-500',
+          stageLabel: 'Só SMD',
+          sortOrder: 1,
+        ),
+      ];
+
+      // Todos os grupos: Slim 300 tem 120 (< 150 -> abaixo), Slim 500 tem 140 (>= 100 -> normal)
+      final allEntries = GroupReportDialog.buildReportEntries(
+        groups: groups,
+        groupItems: links,
+        products: products,
+        sectorId: 'eletronica',
+        onlyBelowMin: false,
+      );
+      expect(allEntries.length, equals(2));
+
+      // Apenas abaixo do estoque mínimo
+      final onlyLow = GroupReportDialog.buildReportEntries(
+        groups: groups,
+        groupItems: links,
+        products: products,
+        sectorId: 'eletronica',
+        onlyBelowMin: true,
+      );
+      expect(onlyLow.length, equals(1));
+      expect(onlyLow.single.group.id, equals('g-low'));
+      expect(onlyLow.single.totalQuantity, equals(120));
+      expect(onlyLow.single.deficit, equals(30));
+      expect(onlyLow.single.group.suggestedPurchaseQuantity, equals(400));
+      expect(onlyLow.single.items.length, equals(2));
+      expect(onlyLow.single.items.first.sharedGroupNames, equals(['Placa Slim 500']));
     });
   });
 }

@@ -4,12 +4,15 @@ import 'product_model.dart';
 /// Grupo de Placas / Itens que consolida diferentes estágios/estados de um mesmo
 /// produto (ex: PCI Virgem, Só SMD, Falta Revisão, Pronta) em uma contagem única.
 /// Suporta relação N:N: uma mesma PCI virgem pode pertencer a múltiplos grupos.
+/// A cor visual segue automaticamente a cor do setor ([masterCategory]) ao qual pertence.
 class ProductGroupModel {
   final String id;
   final String name;
   final String? description;
   final String masterCategory; // ex: 'eletronica', 'producao', 'todas'
-  final String colorHex;
+  final String colorHex; // Mantido por compatibilidade no banco; UI usa cor do setor
+  final double minQuantity; // Estoque mínimo consolidado do grupo
+  final double suggestedPurchaseQuantity; // Quantidade sugerida de compra quando abaixo do mínimo
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -19,10 +22,19 @@ class ProductGroupModel {
     this.description,
     this.masterCategory = 'eletronica',
     this.colorHex = '#2563EB',
+    num minQuantity = 0,
+    num suggestedPurchaseQuantity = 0,
     this.createdAt,
     this.updatedAt,
-  });
+  })  : minQuantity = minQuantity is double ? minQuantity : minQuantity * 1.0,
+        suggestedPurchaseQuantity = suggestedPurchaseQuantity is double
+            ? suggestedPurchaseQuantity
+            : suggestedPurchaseQuantity * 1.0;
 
+  bool isBelowMinStock(num currentTotal) =>
+      minQuantity > 0 && currentTotal.toDouble() < minQuantity;
+
+  /// Fallback de cor baseado em [colorHex] caso não haja resolução de setor disponível.
   Color get color {
     try {
       final hex = colorHex.replaceFirst('#', '');
@@ -36,6 +48,13 @@ class ProductGroupModel {
   }
 
   factory ProductGroupModel.fromMap(Map<String, dynamic> map) {
+    final parsedMin = (map['min_quantity'] as num?)?.toDouble() ??
+        ProductModel.parseQuantity(map['min_quantity']?.toString()) ??
+        0.0;
+    final parsedPurchase = (map['suggested_purchase_quantity'] as num?)?.toDouble() ??
+        ProductModel.parseQuantity(map['suggested_purchase_quantity']?.toString()) ??
+        0.0;
+
     return ProductGroupModel(
       id: map['id']?.toString() ?? '',
       name: map['name']?.toString().trim() ?? '',
@@ -46,6 +65,9 @@ class ProductGroupModel {
       colorHex: (map['color']?.toString().trim().isNotEmpty == true)
           ? map['color'].toString().trim()
           : '#2563EB',
+      minQuantity: parsedMin < 0 ? 0.0 : (parsedMin * 1000).roundToDouble() / 1000,
+      suggestedPurchaseQuantity:
+          parsedPurchase < 0 ? 0.0 : (parsedPurchase * 1000).roundToDouble() / 1000,
       createdAt: map['created_at'] != null
           ? DateTime.tryParse(map['created_at'].toString())
           : null,
@@ -64,6 +86,8 @@ class ProductGroupModel {
         'description': description!.trim(),
       'master_category': masterCategory.trim().toLowerCase(),
       'color': colorHex,
+      'min_quantity': minQuantity,
+      'suggested_purchase_quantity': suggestedPurchaseQuantity,
       if (!forDatabaseInsert && createdAt != null)
         'created_at': createdAt!.toIso8601String(),
       if (!forDatabaseInsert && updatedAt != null)
@@ -78,6 +102,8 @@ class ProductGroupModel {
     bool clearDescription = false,
     String? masterCategory,
     String? colorHex,
+    num? minQuantity,
+    num? suggestedPurchaseQuantity,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -87,6 +113,9 @@ class ProductGroupModel {
       description: clearDescription ? null : (description ?? this.description),
       masterCategory: masterCategory ?? this.masterCategory,
       colorHex: colorHex ?? this.colorHex,
+      minQuantity: minQuantity ?? this.minQuantity,
+      suggestedPurchaseQuantity:
+          suggestedPurchaseQuantity ?? this.suggestedPurchaseQuantity,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

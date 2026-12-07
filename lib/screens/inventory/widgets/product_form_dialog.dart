@@ -1218,25 +1218,30 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                   runSpacing: 8,
                                   children: groups.map((grp) {
                                     final isSelected = _selectedGroupIds.contains(grp.id);
+                                    final grpColor = grp.masterCategory == 'todas'
+                                        ? AppColors.primary
+                                        : InventoryService.instance
+                                            .getMasterCategoryById(grp.masterCategory)
+                                            .color;
                                     return FilterChip(
                                       avatar: Icon(
                                         Icons.workspaces_outlined,
                                         size: 15,
-                                        color: isSelected ? grp.color : AppColors.textSecondary,
+                                        color: isSelected ? grpColor : AppColors.textSecondary,
                                       ),
                                       label: Text(
                                         grp.name,
                                         style: GoogleFonts.inter(
                                           fontSize: 12,
                                           fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                                          color: isSelected ? grp.color : AppColors.textPrimary,
+                                          color: isSelected ? grpColor : AppColors.textPrimary,
                                         ),
                                       ),
                                       selected: isSelected,
-                                      selectedColor: grp.color.withValues(alpha: 0.14),
-                                      checkmarkColor: grp.color,
+                                      selectedColor: grpColor.withValues(alpha: 0.14),
+                                      checkmarkColor: grpColor,
                                       side: BorderSide(
-                                        color: isSelected ? grp.color : AppColors.border,
+                                        color: isSelected ? grpColor : AppColors.border,
                                       ),
                                       onSelected: (checked) {
                                         setState(() {

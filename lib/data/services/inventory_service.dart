@@ -4153,11 +4153,20 @@ class InventoryService {
         .subscribe();
   }
 
+  /// Resolve a cor hexadecimal do setor associado ao grupo.
+  String getSectorColorHex(String masterCategory) {
+    final clean = masterCategory.trim().toLowerCase();
+    if (clean.isEmpty || clean == 'todas') return '#2563EB';
+    return getMasterCategoryById(clean).colorHex ?? '#2563EB';
+  }
+
   Future<ProductGroupModel> createProductGroup({
     required String name,
     String? description,
     String masterCategory = 'eletronica',
-    String colorHex = '#2563EB',
+    String? colorHex,
+    num minQuantity = 0,
+    num suggestedPurchaseQuantity = 0,
     List<({String productId, String? stageLabel})> initialItems = const [],
   }) async {
     final cleanName = name.trim();
@@ -4167,6 +4176,14 @@ class InventoryService {
     if (_productGroups.any((g) => g.name.toLowerCase() == cleanName.toLowerCase())) {
       throw Exception('Já existe um grupo chamado "$cleanName".');
     }
+    if (minQuantity < 0 || suggestedPurchaseQuantity < 0) {
+      throw Exception('As quantidades mínima e sugerida de compra não podem ser negativas.');
+    }
+
+    final cleanSector = masterCategory.trim().toLowerCase();
+    final resolvedColorHex = (colorHex != null && colorHex.trim().isNotEmpty)
+        ? colorHex.trim()
+        : getSectorColorHex(cleanSector);
 
     final now = DateTime.now();
     final tempId = 'grp-${now.microsecondsSinceEpoch}';
@@ -4176,8 +4193,11 @@ class InventoryService {
       description: (description != null && description.trim().isNotEmpty)
           ? description.trim()
           : null,
-      masterCategory: masterCategory.trim().toLowerCase(),
-      colorHex: colorHex,
+      masterCategory: cleanSector,
+      colorHex: resolvedColorHex,
+      minQuantity: (minQuantity.toDouble() * 1000).roundToDouble() / 1000,
+      suggestedPurchaseQuantity:
+          (suggestedPurchaseQuantity.toDouble() * 1000).roundToDouble() / 1000,
       createdAt: now,
       updatedAt: now,
     );
@@ -4219,39 +4239,62 @@ class InventoryService {
     List<ProductGroupItemModel> localLinks,
   ) async {
     if (_client == null || _isLocalMode) return;
+    final payload = localGroup.toMap(forDatabaseInsert: true);
+    Map<String, dynamic>? res;
     try {
-      final res = await _client!
+      res = await _client!
           .from(AppConstants.tableProductGroups)
-          .insert(localGroup.toMap(forDatabaseInsert: true))
+          .insert(payload)
           .select()
           .maybeSingle();
-
-      if (res != null) {
-        final serverGroup = ProductGroupModel.fromMap(res);
-        // Substitui ID temporário pelo UUID real do servidor
-        final gIdx = _productGroups.indexWhere((g) => g.id == localGroup.id);
-        if (gIdx != -1) {
-          _productGroups[gIdx] = serverGroup;
+    } catch (e) {
+      if (e.toString().contains('min_quantity') ||
+          e.toString().contains('suggested_purchase_quantity') ||
+          e.toString().contains('PGRST204')) {
+        payload.remove('min_quantity');
+        payload.remove('suggested_purchase_quantity');
+        try {
+          res = await _client!
+              .from(AppConstants.tableProductGroups)
+              .insert(payload)
+              .select()
+              .maybeSingle();
+        } catch (e2) {
+          debugPrint('Aviso ao sincronizar criação de grupo no Supabase (fallback): $e2');
         }
-        final updatedLinks = <ProductGroupItemModel>[];
-        for (int i = 0; i < _productGroupItems.length; i++) {
-          if (_productGroupItems[i].groupId == localGroup.id) {
-            final migrated = _productGroupItems[i].copyWith(groupId: serverGroup.id);
-            _productGroupItems[i] = migrated;
-            updatedLinks.add(migrated);
-          }
-        }
-        _invalidateGroupCaches();
-        await LocalCacheService.instance.saveProductGroups(_productGroups);
-        await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
-        _emitGroupStreams();
+      } else {
+        debugPrint('Aviso ao sincronizar criação de grupo no Supabase: $e');
+      }
+    }
 
-        if (updatedLinks.isNotEmpty) {
-          await _syncGroupItemsToSupabase(serverGroup.id, updatedLinks);
+    if (res != null) {
+      final serverGroup = ProductGroupModel.fromMap(res).copyWith(
+        minQuantity: res.containsKey('min_quantity') ? null : localGroup.minQuantity,
+        suggestedPurchaseQuantity: res.containsKey('suggested_purchase_quantity')
+            ? null
+            : localGroup.suggestedPurchaseQuantity,
+      );
+      // Substitui ID temporário pelo UUID real do servidor
+      final gIdx = _productGroups.indexWhere((g) => g.id == localGroup.id);
+      if (gIdx != -1) {
+        _productGroups[gIdx] = serverGroup;
+      }
+      final updatedLinks = <ProductGroupItemModel>[];
+      for (int i = 0; i < _productGroupItems.length; i++) {
+        if (_productGroupItems[i].groupId == localGroup.id) {
+          final migrated = _productGroupItems[i].copyWith(groupId: serverGroup.id);
+          _productGroupItems[i] = migrated;
+          updatedLinks.add(migrated);
         }
       }
-    } catch (e) {
-      debugPrint('Aviso ao sincronizar criação de grupo no Supabase: $e');
+      _invalidateGroupCaches();
+      await LocalCacheService.instance.saveProductGroups(_productGroups);
+      await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+      _emitGroupStreams();
+
+      if (updatedLinks.isNotEmpty) {
+        await _syncGroupItemsToSupabase(serverGroup.id, updatedLinks);
+      }
     }
   }
 
@@ -4263,8 +4306,17 @@ class InventoryService {
     if (_productGroups.any((g) => g.id != group.id && g.name.toLowerCase() == cleanName.toLowerCase())) {
       throw Exception('Já existe outro grupo chamado "$cleanName".');
     }
+    if (group.minQuantity < 0 || group.suggestedPurchaseQuantity < 0) {
+      throw Exception('As quantidades mínima e sugerida de compra não podem ser negativas.');
+    }
 
-    final updated = group.copyWith(name: cleanName, updatedAt: DateTime.now());
+    final cleanSector = group.masterCategory.trim().toLowerCase();
+    final updated = group.copyWith(
+      name: cleanName,
+      masterCategory: cleanSector,
+      colorHex: getSectorColorHex(cleanSector),
+      updatedAt: DateTime.now(),
+    );
     final idx = _productGroups.indexWhere((g) => g.id == updated.id);
     if (idx != -1) {
       _productGroups[idx] = updated;
@@ -4275,19 +4327,42 @@ class InventoryService {
     _emitGroupStreams();
 
     if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(updated.id)) {
-      unawaited(_client!
-          .from(AppConstants.tableProductGroups)
-          .update({
-            'name': updated.name,
-            'description': updated.description,
-            'master_category': updated.masterCategory,
-            'color': updated.colorHex,
-          })
-          .eq('id', updated.id)
-          .then((_) {})
-          .catchError((e) => debugPrint('Aviso ao atualizar grupo no Supabase: $e')));
+      unawaited(_backgroundSyncUpdateProductGroup(updated));
     }
     return updated;
+  }
+
+  Future<void> _backgroundSyncUpdateProductGroup(ProductGroupModel updated) async {
+    if (_client == null || _isLocalMode) return;
+    final payload = <String, dynamic>{
+      'name': updated.name,
+      'description': updated.description,
+      'master_category': updated.masterCategory,
+      'color': updated.colorHex,
+      'min_quantity': updated.minQuantity,
+      'suggested_purchase_quantity': updated.suggestedPurchaseQuantity,
+    };
+    try {
+      await _client!
+          .from(AppConstants.tableProductGroups)
+          .update(payload)
+          .eq('id', updated.id);
+    } catch (e) {
+      if (e.toString().contains('min_quantity') ||
+          e.toString().contains('suggested_purchase_quantity') ||
+          e.toString().contains('PGRST204')) {
+        payload.remove('min_quantity');
+        payload.remove('suggested_purchase_quantity');
+        try {
+          await _client!
+              .from(AppConstants.tableProductGroups)
+              .update(payload)
+              .eq('id', updated.id);
+          return;
+        } catch (_) {}
+      }
+      debugPrint('Aviso ao atualizar grupo no Supabase: $e');
+    }
   }
 
   /// Exclui um grupo (os produtos continuam intactos no estoque).

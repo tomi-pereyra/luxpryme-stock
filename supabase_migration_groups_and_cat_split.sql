@@ -23,9 +23,17 @@ CREATE TABLE IF NOT EXISTS public.product_groups (
     description TEXT,
     master_category TEXT NOT NULL DEFAULT 'eletronica',
     color TEXT NOT NULL DEFAULT '#2563EB',
+    min_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
+    suggested_purchase_quantity DOUBLE PRECISION NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+-- Migração Segura: adiciona estoque mínimo e quantidade sugerida de compra caso a tabela já exista
+ALTER TABLE public.product_groups
+    ADD COLUMN IF NOT EXISTS min_quantity DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE public.product_groups
+    ADD COLUMN IF NOT EXISTS suggested_purchase_quantity DOUBLE PRECISION NOT NULL DEFAULT 0;
 
 -- 3. Tabela ponte Muitos-para-Muitos (N:N) entre Grupos e Produtos
 -- Permite que uma mesma PCI virgem pertença a múltiplos grupos ao mesmo tempo

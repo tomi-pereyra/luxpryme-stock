@@ -616,27 +616,32 @@ class ProductCard extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 4,
                     children: groups.map((grp) {
+                      final grpColor = grp.masterCategory == 'todas'
+                          ? AppColors.primary
+                          : InventoryService.instance
+                              .getMasterCategoryById(grp.masterCategory)
+                              .color;
                       return InkWell(
                         onTap: onOpenGroup != null ? () => onOpenGroup!(grp) : null,
                         borderRadius: BorderRadius.circular(6),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                           decoration: BoxDecoration(
-                            color: grp.color.withValues(alpha: 0.1),
+                            color: grpColor.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: grp.color.withValues(alpha: 0.4)),
+                            border: Border.all(color: grpColor.withValues(alpha: 0.4)),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.workspaces_outlined, size: 11, color: grp.color),
+                              Icon(Icons.workspaces_outlined, size: 11, color: grpColor),
                               const SizedBox(width: 4),
                               Text(
                                 'Grupo: ${grp.name}',
                                 style: GoogleFonts.inter(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w700,
-                                  color: grp.color,
+                                  color: grpColor,
                                 ),
                               ),
                             ],
