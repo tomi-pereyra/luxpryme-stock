@@ -63,6 +63,7 @@ ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category_ids UUID[] DEFAULT
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS subcategories TEXT[] DEFAULT ARRAY[]::TEXT[];
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS subcategory TEXT;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category_quantities JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 -- 3. Tabela de PINs de Operadores para Baixa no Carrinho
 CREATE TABLE IF NOT EXISTS public.operator_pins (
@@ -111,6 +112,7 @@ CREATE TABLE IF NOT EXISTS public.stock_movements (
 
 ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS master_categories TEXT[] DEFAULT ARRAY[]::TEXT[];
 ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS notes TEXT;
+ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS target_category_name TEXT;
 
 -- 5. Função e Trigger para atualizar updated_at
 CREATE OR REPLACE FUNCTION public.handle_updated_at()
@@ -174,6 +176,43 @@ ALTER TABLE public.master_categories ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Permitir acesso geral a master_categories" ON public.master_categories;
 CREATE POLICY "Permitir acesso geral a master_categories" ON public.master_categories FOR ALL TO authenticated, anon USING (true) WITH CHECK (true);
 
+-- 9. Tabelas de Grupos de Placas / Itens (N:N com suporte a PCIs compartilhadas)
+CREATE TABLE IF NOT EXISTS public.product_groups (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name TEXT NOT NULL UNIQUE,
+    description TEXT,
+    master_category TEXT NOT NULL DEFAULT 'eletronica',
+    color TEXT NOT NULL DEFAULT '#2563EB',
+    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS public.product_group_items (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    group_id UUID NOT NULL REFERENCES public.product_groups(id) ON DELETE CASCADE,
+    product_id UUID NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+    stage_label TEXT,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    CONSTRAINT unique_group_product UNIQUE (group_id, product_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_product_group_items_group_id ON public.product_group_items (group_id);
+CREATE INDEX IF NOT EXISTS idx_product_group_items_product_id ON public.product_group_items (product_id);
+
+DROP TRIGGER IF EXISTS trigger_product_groups_updated_at ON public.product_groups;
+CREATE TRIGGER trigger_product_groups_updated_at
+    BEFORE UPDATE ON public.product_groups
+    FOR EACH ROW
+    EXECUTE FUNCTION public.handle_updated_at();
+
+ALTER TABLE public.product_groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.product_group_items ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Permitir acesso geral a product_groups" ON public.product_groups;
+CREATE POLICY "Permitir acesso geral a product_groups" ON public.product_groups FOR ALL TO authenticated, anon USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "Permitir acesso geral a product_group_items" ON public.product_group_items;
+CREATE POLICY "Permitir acesso geral a product_group_items" ON public.product_group_items FOR ALL TO authenticated, anon USING (true) WITH CHECK (true);
+
 -- 7. Habilitar Realtime
 DO $$
 BEGIN
@@ -199,6 +238,16 @@ BEGIN
 
     BEGIN
         ALTER PUBLICATION supabase_realtime ADD TABLE public.master_categories;
+    EXCEPTION WHEN duplicate_object THEN
+    END;
+
+    BEGIN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.product_groups;
+    EXCEPTION WHEN duplicate_object THEN
+    END;
+
+    BEGIN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.product_group_items;
     EXCEPTION WHEN duplicate_object THEN
     END;
 END $$;

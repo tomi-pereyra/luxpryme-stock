@@ -18,6 +18,7 @@ class ProductModel {
   final DateTime? createdAt;
   final DateTime? updatedAt;
   final List<ProductModel> splitStocks; // Estoques separados por setor quando consolidado na aba "Todas"
+  final Map<String, double> categoryQuantities; // Divisão opcional da quantidade por categoria (categoryId -> qty)
 
   static const String archivedTag = '__archived__';
   static const String unitTagPrefix = '__unit:';
@@ -120,6 +121,7 @@ class ProductModel {
     this.createdAt,
     this.updatedAt,
     this.splitStocks = const [],
+    this.categoryQuantities = const {},
   })  : quantity = quantity is double ? quantity : (quantity == 0 ? 0.0 : quantity * 1.0),
         minQuantity = minQuantity is double ? minQuantity : (minQuantity == 10 ? 10.0 : minQuantity * 1.0),
         _legacySubcategory = subcategory;
@@ -128,6 +130,41 @@ class ProductModel {
 
   /// Indica se este card representa a consolidação (soma) de múltiplos estoques separados do mesmo produto na aba "Todas"
   bool get hasSeparateSectorStocks => splitStocks.length > 1;
+
+  /// Indica se o estoque deste item está dividido entre 2 ou mais categorias.
+  bool get hasCategorySplit => categoryQuantities.isNotEmpty && categoryIds.length >= 2;
+
+  /// Soma arredondada (3 casas) de um mapa de quantidades por categoria.
+  static double sumCategoryQuantities(Map<String, double> map) {
+    double total = 0;
+    for (final v in map.values) {
+      total += v;
+    }
+    return (total * 1000).roundToDouble() / 1000;
+  }
+
+  /// Retorna a quantidade deste item pertencente a [categoryId].
+  /// Se não houver divisão por categoria ativa, retorna o saldo total caso o item pertença à categoria.
+  double quantityForCategory(String categoryId) {
+    if (hasCategorySplit) {
+      final raw = categoryQuantities[categoryId] ?? 0.0;
+      return (raw * 1000).roundToDouble() / 1000;
+    }
+    return categoryIds.contains(categoryId) ? quantity : 0.0;
+  }
+
+  /// Retorna a soma das quantidades nas categorias filtradas (para exibição filtrada e Relatório PDF/CSV).
+  double quantityForCategories(Iterable<String> filterCategoryIds) {
+    if (!hasCategorySplit) return quantity;
+    double sum = 0;
+    final seen = <String>{};
+    for (final cid in filterCategoryIds) {
+      if (seen.add(cid)) {
+        sum += categoryQuantities[cid] ?? 0.0;
+      }
+    }
+    return (sum * 1000).roundToDouble() / 1000;
+  }
 
   static final Expando<String> _groupKeyCache = Expando<String>('productGroupKey');
 
@@ -183,10 +220,21 @@ class ProductModel {
       final List<String> mergedCatNames = [];
       final List<String> mergedSubcats = [];
       final List<String> locations = [];
+      final Map<String, double> mergedCatQuantities = {};
+      bool anyHasCategorySplit = false;
       DateTime? latestUpdated;
 
       for (final item in group) {
         totalQuantity += item.quantity;
+        if (item.hasCategorySplit) {
+          anyHasCategorySplit = true;
+          for (final entry in item.categoryQuantities.entries) {
+            mergedCatQuantities[entry.key] =
+                (((mergedCatQuantities[entry.key] ?? 0.0) + entry.value) * 1000)
+                    .roundToDouble() /
+                1000;
+          }
+        }
         if (item.minQuantity > maxMinQuantity) {
           maxMinQuantity = item.minQuantity;
         }
@@ -226,6 +274,9 @@ class ProductModel {
           location: locations.isEmpty ? null : locations.join(' • '),
           updatedAt: latestUpdated ?? primary.updatedAt,
           splitStocks: List.unmodifiable(group),
+          categoryQuantities: anyHasCategorySplit
+              ? Map.unmodifiable(mergedCatQuantities)
+              : const {},
         ),
       );
     }
@@ -635,14 +686,36 @@ class ProductModel {
       }
     }
 
+    // Parse do mapa opcional category_quantities (JSONB no Supabase / cache local)
+    final Map<String, double> parsedCatQuantities = {};
+    final rawCatQty = map['category_quantities'];
+    if (rawCatQty is Map) {
+      rawCatQty.forEach((key, value) {
+        final k = key.toString().trim();
+        if (k.isEmpty) return;
+        double? numVal;
+        if (value is num) {
+          numVal = value.toDouble();
+        } else if (value != null) {
+          numVal = parseQuantity(value.toString());
+        }
+        if (numVal != null && numVal >= 0) {
+          parsedCatQuantities[k] = (numVal * 1000).roundToDouble() / 1000;
+        }
+      });
+    }
+
     final rawMapQty = (map['quantity'] as num?)?.toDouble() ?? 0.0;
     final rawMapMinQty = (map['min_quantity'] as num?)?.toDouble() ?? 10.0;
 
     // Se a coluna quantity no Supabase é INTEGER (arredondada) e temos a tag decimal exata em master_categories,
     // restaura o valor decimal exato se ele corresponder ao inteiro arredondado
-    final resolvedQty = (tagQty != null && (tagQty.roundToDouble() - rawMapQty).abs() <= 1.0)
+    var resolvedQty = (tagQty != null && (tagQty.roundToDouble() - rawMapQty).abs() <= 1.0)
         ? tagQty
         : rawMapQty;
+    if (parsedCatQuantities.isNotEmpty && parsedCategoryIds.length >= 2) {
+      resolvedQty = sumCategoryQuantities(parsedCatQuantities);
+    }
     final resolvedMinQty = (tagMinQty != null && (tagMinQty.roundToDouble() - rawMapMinQty).abs() <= 1.0)
         ? tagMinQty
         : rawMapMinQty;
@@ -670,6 +743,9 @@ class ProductModel {
       updatedAt: map['updated_at'] != null
           ? DateTime.tryParse(map['updated_at'].toString())
           : null,
+      categoryQuantities: parsedCatQuantities.isEmpty
+          ? const {}
+          : Map.unmodifiable(parsedCatQuantities),
     );
   }
 
@@ -723,6 +799,7 @@ class ProductModel {
       // No PostgreSQL (coluna INTEGER), envia o inteiro arredondado enquanto o decimal exato vai em master_categories
       'quantity': isForPostgres ? quantity.round() : quantity,
       'min_quantity': isForPostgres ? minQuantity.round() : minQuantity,
+      'category_quantities': categoryQuantities,
       if (location != null && location!.isNotEmpty) 'location': location,
       if (notes != null && notes!.isNotEmpty) 'notes': notes,
       if (!isForPostgres) ...{
@@ -774,6 +851,7 @@ class ProductModel {
     DateTime? createdAt,
     DateTime? updatedAt,
     List<ProductModel>? splitStocks,
+    Map<String, double>? categoryQuantities,
   }) {
     List<String> finalSubcats = subcategories ?? this.subcategories;
     if (subcategory != null && subcategories == null) {
@@ -800,6 +878,7 @@ class ProductModel {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       splitStocks: splitStocks ?? this.splitStocks,
+      categoryQuantities: categoryQuantities ?? this.categoryQuantities,
     );
   }
 }

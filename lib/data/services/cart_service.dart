@@ -18,12 +18,20 @@ class CartService extends ChangeNotifier {
     required ProductModel product,
     required num quantity,
     required bool isWithdrawal,
+    String? categoryId,
+    String? categoryName,
   }) {
     final qty = quantity.toDouble();
     if (qty <= 0) return;
 
+    final cleanCatId = (categoryId != null && categoryId.trim().isNotEmpty)
+        ? categoryId.trim()
+        : null;
+
     final index = _items.indexWhere((item) =>
-        item.product.id == product.id && item.isWithdrawal == isWithdrawal);
+        item.product.id == product.id &&
+        item.isWithdrawal == isWithdrawal &&
+        item.categoryId == cleanCatId);
 
     if (index != -1) {
       _items[index].quantity =
@@ -33,6 +41,8 @@ class CartService extends ChangeNotifier {
         product: product,
         quantity: qty,
         isWithdrawal: isWithdrawal,
+        categoryId: cleanCatId,
+        categoryName: categoryName,
       ));
     }
     notifyListeners();

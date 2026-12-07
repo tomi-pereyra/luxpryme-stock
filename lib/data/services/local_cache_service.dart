@@ -5,6 +5,7 @@ import '../../core/utils/platform_io.dart';
 import '../models/category_model.dart';
 import '../models/master_category_model.dart';
 import '../models/operator_pin_model.dart';
+import '../models/product_group_model.dart';
 import '../models/product_model.dart';
 import '../models/stock_conflict_model.dart';
 import '../models/stock_movement_model.dart';
@@ -279,6 +280,58 @@ class LocalCacheService {
     } catch (e) {
       debugPrint('Erro ao carregar conflitos de estoque: $e');
       return [];
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // GRUPOS DE PLACAS / ITENS (N:N)
+  // ---------------------------------------------------------------------------
+
+  Future<void> saveProductGroups(List<ProductGroupModel> groups) async {
+    try {
+      final list = groups.map((g) => g.toMap()).toList();
+      await PlatformIo.writeCacheString('cached_product_groups.json', jsonEncode(list));
+    } catch (e) {
+      debugPrint('Erro ao salvar cache de grupos de produtos: $e');
+    }
+  }
+
+  Future<List<ProductGroupModel>?> loadProductGroups() async {
+    try {
+      final str = await PlatformIo.readCacheString('cached_product_groups.json');
+      if (str == null || str.trim().isEmpty) return null;
+
+      final List list = jsonDecode(str);
+      return list
+          .map((item) => ProductGroupModel.fromMap(Map<String, dynamic>.from(item)))
+          .toList();
+    } catch (e) {
+      debugPrint('Erro ao carregar cache de grupos de produtos: $e');
+      return null;
+    }
+  }
+
+  Future<void> saveProductGroupItems(List<ProductGroupItemModel> items) async {
+    try {
+      final list = items.map((i) => i.toMap()).toList();
+      await PlatformIo.writeCacheString('cached_product_group_items.json', jsonEncode(list));
+    } catch (e) {
+      debugPrint('Erro ao salvar cache de vínculos de grupos: $e');
+    }
+  }
+
+  Future<List<ProductGroupItemModel>?> loadProductGroupItems() async {
+    try {
+      final str = await PlatformIo.readCacheString('cached_product_group_items.json');
+      if (str == null || str.trim().isEmpty) return null;
+
+      final List list = jsonDecode(str);
+      return list
+          .map((item) => ProductGroupItemModel.fromMap(Map<String, dynamic>.from(item)))
+          .toList();
+    } catch (e) {
+      debugPrint('Erro ao carregar cache de vínculos de grupos: $e');
+      return null;
     }
   }
 }

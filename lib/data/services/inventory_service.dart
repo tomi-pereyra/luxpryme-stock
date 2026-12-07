@@ -9,6 +9,7 @@ import '../models/cart_item_model.dart';
 import '../models/category_model.dart';
 import '../models/master_category_model.dart';
 import '../models/operator_pin_model.dart';
+import '../models/product_group_model.dart';
 import '../models/product_model.dart';
 import '../models/stock_conflict_model.dart';
 import '../models/stock_movement_model.dart';
@@ -86,6 +87,8 @@ class InventoryService {
   late List<MasterCategoryModel> _masterCategories;
   List<ProductModel> _trashProducts = [];
   List<StockConflictModel> _conflicts = [];
+  List<ProductGroupModel> _productGroups = [];
+  List<ProductGroupItemModel> _productGroupItems = [];
 
   final _categoriesStreamController =
       StreamController<List<CategoryModel>>.broadcast();
@@ -101,6 +104,26 @@ class InventoryService {
       StreamController<List<MasterCategoryModel>>.broadcast();
   final _conflictsStreamController =
       StreamController<List<StockConflictModel>>.broadcast();
+  final _productGroupsStreamController =
+      StreamController<List<ProductGroupModel>>.broadcast();
+  final _productGroupItemsStreamController =
+      StreamController<List<ProductGroupItemModel>>.broadcast();
+
+  Map<String, List<ProductGroupModel>>? _groupsByProductIdCache;
+  Map<String, List<ProductGroupItemModel>>? _itemsByGroupIdCache;
+
+  void _invalidateGroupCaches() {
+    _groupsByProductIdCache = null;
+    _itemsByGroupIdCache = null;
+  }
+
+  /// Resolve nome da categoria por ID (O(N) curto, fallback seguro)
+  String getCategoryNameById(String categoryId) {
+    for (final c in _localCategories) {
+      if (c.id == categoryId) return c.name;
+    }
+    return 'Categoria';
+  }
 
   // Controle de concorrência por produto para evitar perda de cliques rápidos (+1/-1)
   int _movementSeq = 0;
@@ -289,9 +312,28 @@ class InventoryService {
         }
       }
 
+      final cachedGroups = await LocalCacheService.instance.loadProductGroups();
+      if (cachedGroups != null && cachedGroups.isNotEmpty) {
+        _productGroups = cachedGroups;
+        _invalidateGroupCaches();
+        if (!_productGroupsStreamController.isClosed) {
+          _productGroupsStreamController.add(List.unmodifiable(_productGroups));
+        }
+      }
+
+      final cachedGroupItems = await LocalCacheService.instance.loadProductGroupItems();
+      if (cachedGroupItems != null && cachedGroupItems.isNotEmpty) {
+        _productGroupItems = cachedGroupItems;
+        _invalidateGroupCaches();
+        if (!_productGroupItemsStreamController.isClosed) {
+          _productGroupItemsStreamController.add(List.unmodifiable(_productGroupItems));
+        }
+      }
+
       _isCacheLoaded = true;
       if (!_isLocalMode && _client != null) {
         unawaited(fetchOperatorPins());
+        unawaited(fetchProductGroups());
       }
     } catch (e) {
       debugPrint('Aviso ao inicializar cache local persistente: $e');
@@ -1709,11 +1751,12 @@ class InventoryService {
     // 2. Descarrega fila local pendente primeiro para não sobrescrever edições locais
     await _flushPendingSyncQueue(rethrowOnError: true);
 
-    // 3. Baixa categorias, setores e PINs atualizados do servidor
+    // 3. Baixa categorias, setores, grupos e PINs atualizados do servidor
     await Future.wait([
       fetchCategories(throwOnError: true),
       fetchMasterCategories(throwOnError: true),
       fetchOperatorPins(),
+      fetchProductGroups(),
     ]);
 
     // 4. Baixa o catálogo completo de produtos (ativos e arquivados) com validação real de erro
@@ -2137,7 +2180,23 @@ class InventoryService {
       }
     } catch (e) {
       debugPrint('Aviso ao inserir produto no Supabase em segundo plano (tentando fallback): $e');
-      if (e.toString().contains('23502') || e.toString().contains('category_id')) {
+      if (e.toString().contains('category_quantities')) {
+        payload.remove('category_quantities');
+        try {
+          final resCq = await _client!
+              .from(AppConstants.tableProducts)
+              .insert(payload)
+              .select()
+              .maybeSingle();
+          if (resCq != null) {
+            savedProduct = ProductModel.fromMap(resCq, categoryNames: newProduct.categoryNames);
+            inserted = true;
+          }
+        } catch (_) {}
+      }
+      if (inserted) {
+        // já inserido no fallback de category_quantities
+      } else if (e.toString().contains('23502') || e.toString().contains('category_id')) {
         final fallbackId = await _getFallbackCategoryUuid();
         if (fallbackId != null) {
           payload['category_id'] = fallbackId;
@@ -2283,6 +2342,16 @@ class InventoryService {
           .update(payload)
           .eq('id', updated.id);
     } catch (e) {
+      if (e.toString().contains('category_quantities')) {
+        payload.remove('category_quantities');
+        try {
+          await _client!
+              .from(AppConstants.tableProducts)
+              .update(payload)
+              .eq('id', updated.id);
+          return;
+        } catch (_) {}
+      }
       if (e.toString().contains('23502') || e.toString().contains('category_id')) {
         payload.remove('category_id');
         try {
@@ -2640,6 +2709,8 @@ class InventoryService {
     required ProductModel product,
     required num delta, // +1 ou -1 (ou valor decimal)
     String? pin,
+    String? categoryId,
+    String? categoryName,
   }) async {
     String operatorName = 'Ajuste Direto (+/-)';
     if (pin != null && pin.isNotEmpty) {
@@ -2659,11 +2730,46 @@ class InventoryService {
     final ProductModel liveProduct = getProductById(product.id) ?? product;
     final double currentQuantity = liveProduct.quantity;
     final double cleanDelta = ((delta.toDouble()) * 1000).roundToDouble() / 1000;
-    final double newQuantity = ((currentQuantity + cleanDelta) * 1000).roundToDouble() / 1000;
-    if (newQuantity < 0) {
-      throw Exception(
-        'Estoque indisponível: O item "${liveProduct.name}" já está com 0 ${liveProduct.unitSymbol}.',
-      );
+
+    Map<String, double>? updatedCatQuantities;
+    String? resolvedCatName = categoryName;
+    String? movementNote;
+    double newQuantity;
+
+    if (liveProduct.hasCategorySplit) {
+      final targetCatId = (categoryId != null && categoryId.trim().isNotEmpty)
+          ? categoryId.trim()
+          : null;
+      if (targetCatId == null) {
+        throw Exception(
+          'Este item possui estoque dividido por categoria. Selecione qual categoria deseja movimentar.',
+        );
+      }
+      resolvedCatName ??= getCategoryNameById(targetCatId);
+      final nextMap = Map<String, double>.from(liveProduct.categoryQuantities);
+      // Garante presença de todas as categorias atuais do produto
+      for (final cid in liveProduct.categoryIds) {
+        nextMap.putIfAbsent(cid, () => 0.0);
+      }
+      final prevCatQty = nextMap[targetCatId] ?? 0.0;
+      final nextCatQty = ((prevCatQty + cleanDelta) * 1000).roundToDouble() / 1000;
+      if (nextCatQty < 0) {
+        throw Exception(
+          'Estoque indisponível na categoria "$resolvedCatName": saldo atual é ${ProductModel.formatQuantity(prevCatQty)} ${liveProduct.unitSymbol}.',
+        );
+      }
+      nextMap[targetCatId] = nextCatQty;
+      updatedCatQuantities = Map.unmodifiable(nextMap);
+      newQuantity = ProductModel.sumCategoryQuantities(nextMap);
+      movementNote =
+          'Categoria: $resolvedCatName (${ProductModel.formatQuantity(prevCatQty)} → ${ProductModel.formatQuantity(nextCatQty)} ${liveProduct.unitSymbol})';
+    } else {
+      newQuantity = ((currentQuantity + cleanDelta) * 1000).roundToDouble() / 1000;
+      if (newQuantity < 0) {
+        throw Exception(
+          'Estoque indisponível: O item "${liveProduct.name}" já está com 0 ${liveProduct.unitSymbol}.',
+        );
+      }
     }
 
     final now = DateTime.now();
@@ -2681,6 +2787,8 @@ class InventoryService {
       type: cleanDelta > 0 ? 'UNIT_ADD' : 'UNIT_REMOVE',
       operatorName: operatorName,
       pinUsed: pin != null && pin.isNotEmpty ? '****' : null,
+      notes: movementNote,
+      targetCategoryName: resolvedCatName,
       createdAt: now,
     );
 
@@ -2690,6 +2798,7 @@ class InventoryService {
     if (localIdx != -1) {
       updatedProduct = _localProducts[localIdx].copyWith(
         quantity: newQuantity,
+        categoryQuantities: updatedCatQuantities,
         updatedAt: now,
       );
       _localProducts[localIdx] = updatedProduct;
@@ -2698,6 +2807,7 @@ class InventoryService {
     if (allIdx != -1) {
       updatedProduct = _allProducts[allIdx].copyWith(
         quantity: newQuantity,
+        categoryQuantities: updatedCatQuantities,
         updatedAt: now,
       );
       _allProducts[allIdx] = updatedProduct;
@@ -2720,38 +2830,199 @@ class InventoryService {
     final serializedMCats = updatedProduct != null
         ? List<String>.from(updatedProduct.toMap(forSupabase: true)['master_categories'] as List)
         : null;
+    final serializedCatQtys = updatedProduct?.categoryQuantities;
 
     // Sincronização serializada por produto: ignora gravações intermediárias já superadas por cliques mais novos
     _enqueueProductSync(liveProduct.id, mutationVersion, (isLatest) async {
       if (!isLatest) return;
-      await _backgroundSyncQuickAdjust(liveProduct.id, newQuantity, serializedMCats, movement);
+      await _backgroundSyncQuickAdjust(
+        liveProduct.id,
+        newQuantity,
+        serializedMCats,
+        movement,
+        categoryQuantities: serializedCatQtys,
+      );
     });
 
     return newQuantity;
+  }
+
+  /// Transfere quantidade entre duas categorias do MESMO produto mantendo o total inalterado.
+  /// Regra de autorização: até 1 unidade (<= 1) é direta sem PIN; acima de 1 exige PIN de 4 dígitos.
+  Future<ProductModel> transferBetweenCategories({
+    required String productId,
+    required String fromCategoryId,
+    required String toCategoryId,
+    required num amount,
+    String? pin,
+    String? notes,
+  }) async {
+    final cleanAmount = ((amount.toDouble()) * 1000).roundToDouble() / 1000;
+    if (cleanAmount <= 0) {
+      throw Exception('Informe uma quantidade maior que zero para transferir.');
+    }
+    if (fromCategoryId == toCategoryId) {
+      throw Exception('Escolha categorias diferentes para origem e destino.');
+    }
+
+    final authTarget = getProductById(productId);
+    if (authTarget == null) {
+      throw Exception('Produto não encontrado no estoque.');
+    }
+
+    String operatorName = 'Transferência Direta';
+    if (cleanAmount > 1) {
+      if (pin == null || pin.trim().isEmpty) {
+        throw Exception('Transferências acima de 1 ${authTarget.unitSymbol} exigem autorização por PIN de 4 dígitos.');
+      }
+      final operatorPin = await validatePin(pin);
+      if (operatorPin == null) {
+        throw Exception('PIN incorreto ou não autorizado.');
+      }
+      if (!operatorPin.canModify(authTarget)) {
+        throw Exception(
+          'Acesso negado: O PIN "${operatorPin.name}" (${operatorPin.masterCategoryLabel}) '
+          'não possui autorização para movimentar "${authTarget.name}".',
+        );
+      }
+      operatorName = operatorPin.name;
+    } else if (pin != null && pin.trim().isNotEmpty) {
+      final operatorPin = await validatePin(pin);
+      if (operatorPin != null) operatorName = operatorPin.name;
+    }
+
+    // Relê o estado mais recente em memória após qualquer await de PIN
+    final liveProduct = getProductById(productId) ?? authTarget;
+    final List<String> updatedCatIds = List<String>.from(liveProduct.categoryIds);
+    if (!updatedCatIds.contains(fromCategoryId)) updatedCatIds.add(fromCategoryId);
+    if (!updatedCatIds.contains(toCategoryId)) updatedCatIds.add(toCategoryId);
+
+    final Map<String, double> nextMap;
+    if (liveProduct.hasCategorySplit) {
+      nextMap = Map<String, double>.from(liveProduct.categoryQuantities);
+      for (final cid in updatedCatIds) {
+        nextMap.putIfAbsent(cid, () => 0.0);
+      }
+    } else {
+      // Ativa a divisão por categoria colocando o saldo atual na categoria de origem antes de transferir
+      nextMap = {for (final cid in updatedCatIds) cid: 0.0};
+      nextMap[fromCategoryId] = liveProduct.quantity;
+    }
+
+    final fromName = getCategoryNameById(fromCategoryId);
+    final toName = getCategoryNameById(toCategoryId);
+    final prevFrom = nextMap[fromCategoryId] ?? 0.0;
+    final prevTo = nextMap[toCategoryId] ?? 0.0;
+
+    if (prevFrom < cleanAmount) {
+      throw Exception(
+        'Saldo insuficiente em "$fromName": disponível ${ProductModel.formatQuantity(prevFrom)} ${liveProduct.unitSymbol}, solicitado ${ProductModel.formatQuantity(cleanAmount)} ${liveProduct.unitSymbol}.',
+      );
+    }
+
+    final nextFrom = ((prevFrom - cleanAmount) * 1000).roundToDouble() / 1000;
+    final nextTo = ((prevTo + cleanAmount) * 1000).roundToDouble() / 1000;
+    nextMap[fromCategoryId] = nextFrom;
+    nextMap[toCategoryId] = nextTo;
+
+    final totalQuantity = ProductModel.sumCategoryQuantities(nextMap);
+    final now = DateTime.now();
+    final updatedProduct = liveProduct.copyWith(
+      categoryIds: updatedCatIds,
+      categoryQuantities: Map.unmodifiable(nextMap),
+      quantity: totalQuantity,
+      updatedAt: now,
+    );
+
+    final localIdx = _localProducts.indexWhere((p) => p.id == liveProduct.id);
+    if (localIdx != -1) _localProducts[localIdx] = updatedProduct;
+    final allIdx = _allProducts.indexWhere((p) => p.id == liveProduct.id);
+    if (allIdx != -1) _allProducts[allIdx] = updatedProduct;
+
+    final mutationVersion = _bumpProductMutationVersion(liveProduct.id);
+
+    final formattedAmt = ProductModel.formatQuantity(cleanAmount);
+    final extraNote = (notes != null && notes.trim().isNotEmpty) ? ' • ${notes.trim()}' : '';
+    final movement = StockMovementModel(
+      id: 'mov-${now.microsecondsSinceEpoch}-${++_movementSeq}',
+      productId: liveProduct.id,
+      productName: liveProduct.name,
+      productCode: liveProduct.code,
+      internalCode: liveProduct.internalCode,
+      manufacturerCode: liveProduct.manufacturerCode,
+      categoryNames: [fromName, toName],
+      delta: 0,
+      previousQuantity: totalQuantity,
+      newQuantity: totalQuantity,
+      type: 'CATEGORY_TRANSFER',
+      operatorName: operatorName,
+      pinUsed: (pin != null && pin.trim().isNotEmpty) ? '****' : null,
+      targetCategoryName: '$fromName → $toName',
+      notes:
+          'Transferência de $formattedAmt ${liveProduct.unitSymbol}: $fromName (${ProductModel.formatQuantity(prevFrom)} → ${ProductModel.formatQuantity(nextFrom)}) para $toName (${ProductModel.formatQuantity(prevTo)} → ${ProductModel.formatQuantity(nextTo)})$extraNote',
+      createdAt: now,
+    );
+
+    await _recordMovement(movement);
+    LocalCacheService.instance.scheduleSaveProducts(_allProducts.isNotEmpty ? _allProducts : _localProducts);
+
+    if (!_productsStreamController.isClosed) {
+      _productsStreamController.add(List.unmodifiable(_allProducts.isNotEmpty ? _allProducts : _localProducts));
+    }
+
+    if (_isLocalMode || _client == null) {
+      _notifyLocal();
+      return updatedProduct;
+    }
+
+    _enqueueProductSync(liveProduct.id, mutationVersion, (isLatest) async {
+      if (!isLatest) return;
+      await _backgroundSyncUpdateProduct(updatedProduct);
+    });
+
+    return updatedProduct;
   }
 
   Future<void> _backgroundSyncQuickAdjust(
     String productId,
     double newQuantity,
     List<String>? serializedMasterCategories,
-    StockMovementModel movement,
-  ) async {
+    StockMovementModel movement, {
+    Map<String, double>? categoryQuantities,
+  }) async {
     if (_client == null || _isLocalMode) return;
+    final payload = <String, dynamic>{
+      'quantity': newQuantity.round(),
+      'master_categories': ?serializedMasterCategories,
+      if (categoryQuantities != null && categoryQuantities.isNotEmpty)
+        'category_quantities': categoryQuantities,
+    };
     try {
       await _client!
           .from(AppConstants.tableProducts)
-          .update({
-            'quantity': newQuantity.round(),
-            'master_categories': ?serializedMasterCategories,
-          })
+          .update(payload)
           .eq('id', productId);
     } catch (e) {
+      // Fallback caso a coluna category_quantities ainda não tenha sido migrada no banco
+      if (payload.containsKey('category_quantities') &&
+          (e.toString().contains('category_quantities') || e.toString().contains('PGRST204'))) {
+        payload.remove('category_quantities');
+        try {
+          await _client!
+              .from(AppConstants.tableProducts)
+              .update(payload)
+              .eq('id', productId);
+          return;
+        } catch (_) {}
+      }
       debugPrint('Aviso: falha de rede no ajuste unitário em segundo plano, enfileirando ação offline: $e');
       await LocalCacheService.instance.queueSyncAction({
         'action_type': 'quick_adjust',
         'product_id': productId,
         'new_quantity': newQuantity,
         'master_categories': ?serializedMasterCategories,
+        if (categoryQuantities != null && categoryQuantities.isNotEmpty)
+          'category_quantities': categoryQuantities,
         'movement': movement.toMap(),
       });
     }
@@ -2862,14 +3133,54 @@ class InventoryService {
       final ProductModel liveProduct = getProductById(item.product.id) ?? item.product;
       final double currentStock = liveProduct.quantity;
       final double delta = item.delta;
-      final double newStock = ((currentStock + delta) * 1000).roundToDouble() / 1000;
 
-      if (newStock < 0) {
-        final u = liveProduct.unitSymbol;
-        throw Exception(
-          'Saldo insuficiente para "${liveProduct.name}". Estoque atual: ${ProductModel.formatQuantity(currentStock)} $u, solicitados: ${ProductModel.formatQuantity(item.quantity)} $u.',
-        );
+      Map<String, double>? updatedCatQuantities;
+      String? resolvedCatName = item.categoryName;
+      String? catDetailNote;
+      double newStock;
+
+      if (liveProduct.hasCategorySplit) {
+        final targetCatId = (item.categoryId != null && item.categoryId!.trim().isNotEmpty)
+            ? item.categoryId!.trim()
+            : null;
+        if (targetCatId == null) {
+          throw Exception(
+            'O item "${liveProduct.name}" tem estoque dividido por categoria. Remova-o do carrinho e selecione a categoria desejada.',
+          );
+        }
+        resolvedCatName ??= getCategoryNameById(targetCatId);
+        final nextMap = Map<String, double>.from(liveProduct.categoryQuantities);
+        for (final cid in liveProduct.categoryIds) {
+          nextMap.putIfAbsent(cid, () => 0.0);
+        }
+        final prevCatQty = nextMap[targetCatId] ?? 0.0;
+        final nextCatQty = ((prevCatQty + delta) * 1000).roundToDouble() / 1000;
+        if (nextCatQty < 0) {
+          final u = liveProduct.unitSymbol;
+          throw Exception(
+            'Saldo insuficiente em "$resolvedCatName" para "${liveProduct.name}". Disponível: ${ProductModel.formatQuantity(prevCatQty)} $u, solicitados: ${ProductModel.formatQuantity(item.quantity)} $u.',
+          );
+        }
+        nextMap[targetCatId] = nextCatQty;
+        updatedCatQuantities = Map.unmodifiable(nextMap);
+        newStock = ProductModel.sumCategoryQuantities(nextMap);
+        catDetailNote =
+            'Categoria: $resolvedCatName (${ProductModel.formatQuantity(prevCatQty)} → ${ProductModel.formatQuantity(nextCatQty)} ${liveProduct.unitSymbol})';
+      } else {
+        newStock = ((currentStock + delta) * 1000).roundToDouble() / 1000;
+        if (newStock < 0) {
+          final u = liveProduct.unitSymbol;
+          throw Exception(
+            'Saldo insuficiente para "${liveProduct.name}". Estoque atual: ${ProductModel.formatQuantity(currentStock)} $u, solicitados: ${ProductModel.formatQuantity(item.quantity)} $u.',
+          );
+        }
       }
+
+      final trimmedNote = (notes != null && notes.trim().isNotEmpty) ? notes.trim() : null;
+      final combinedNote = [
+        ?catDetailNote,
+        ?trimmedNote,
+      ].join(' • ');
 
       final movement = StockMovementModel(
         id: 'mov-${now.microsecondsSinceEpoch}-${++_movementSeq}-${liveProduct.id}',
@@ -2885,7 +3196,8 @@ class InventoryService {
         type: item.isWithdrawal ? 'CART_WITHDRAWAL' : 'CART_DEPOSIT',
         operatorName: operatorPin.name,
         pinUsed: '****',
-        notes: (notes != null && notes.trim().isNotEmpty) ? notes.trim() : null,
+        targetCategoryName: resolvedCatName,
+        notes: combinedNote.isNotEmpty ? combinedNote : null,
         createdAt: now,
       );
 
@@ -2895,6 +3207,7 @@ class InventoryService {
       if (idx != -1) {
         updatedProduct = _localProducts[idx].copyWith(
           quantity: newStock,
+          categoryQuantities: updatedCatQuantities,
           updatedAt: now,
         );
         _localProducts[idx] = updatedProduct;
@@ -2903,6 +3216,7 @@ class InventoryService {
       if (allIdx != -1) {
         updatedProduct = _allProducts[allIdx].copyWith(
           quantity: newStock,
+          categoryQuantities: updatedCatQuantities,
           updatedAt: now,
         );
         _allProducts[allIdx] = updatedProduct;
@@ -2922,6 +3236,8 @@ class InventoryService {
         'mutation_version': mutationVersion,
         'new_quantity': newStock,
         'master_categories': serializedMCats,
+        if (updatedProduct != null && updatedProduct.categoryQuantities.isNotEmpty)
+          'category_quantities': updatedProduct.categoryQuantities,
         'movement': movement.toMap(),
       });
 
@@ -2959,22 +3275,39 @@ class InventoryService {
       final mCats = (it['master_categories'] as List?)
           ?.map((e) => e.toString())
           .toList();
+      final catQtys = it['category_quantities'] is Map
+          ? Map<String, dynamic>.from(it['category_quantities'] as Map)
+          : null;
       if (productId != null && newQuantity != null) {
+        final payload = <String, dynamic>{
+          'quantity': newQuantity.round(),
+          'master_categories': ?mCats,
+          if (catQtys != null && catQtys.isNotEmpty) 'category_quantities': catQtys,
+        };
         try {
           await _client!
               .from(AppConstants.tableProducts)
-              .update({
-                'quantity': newQuantity.round(),
-                'master_categories': ?mCats,
-              })
+              .update(payload)
               .eq('id', productId);
         } catch (e) {
+          if (payload.containsKey('category_quantities') &&
+              (e.toString().contains('category_quantities') || e.toString().contains('PGRST204'))) {
+            payload.remove('category_quantities');
+            try {
+              await _client!
+                  .from(AppConstants.tableProducts)
+                  .update(payload)
+                  .eq('id', productId);
+              continue;
+            } catch (_) {}
+          }
           debugPrint('Aviso: falha ao sincronizar item do carrinho em segundo plano ($e), enfileirando offline.');
           await LocalCacheService.instance.queueSyncAction({
             'action_type': 'quick_adjust',
             'product_id': productId,
             'new_quantity': newQuantity,
             'master_categories': ?mCats,
+            if (catQtys != null && catQtys.isNotEmpty) 'category_quantities': catQtys,
             if (it['movement'] != null) 'movement': it['movement'],
           });
         }
@@ -3530,9 +3863,14 @@ class InventoryService {
       }
     } catch (e) {
       debugPrint('Aviso: falha ao gravar stock_movements no Supabase em segundo plano: $e');
-      // Fallback defensivo: se falhar com notes ou product_id (por FK, tipo UUID ou coluna inexistente)
+      // Fallback defensivo: se falhar com notes, target_category_name ou product_id
       try {
         final fallbackPayload = movement.toMap(forDatabaseInsert: true);
+        if (e.toString().contains('target_category_name') ||
+            e.toString().contains('42703') ||
+            e.toString().contains('PGRST204')) {
+          fallbackPayload.remove('target_category_name');
+        }
         if (e.toString().contains('notes') ||
             e.toString().contains('42703') ||
             e.toString().contains('PGRST204')) {
@@ -3549,6 +3887,7 @@ class InventoryService {
           final idx = _localMovements.indexWhere((m) => m.id == movement.id);
           final merged = serverMovement.copyWith(
             notes: serverMovement.notes ?? movement.notes,
+            targetCategoryName: serverMovement.targetCategoryName ?? movement.targetCategoryName,
           );
           if (idx != -1) {
             _localMovements[idx] = merged;
@@ -3642,5 +3981,507 @@ class InventoryService {
       () => List.unmodifiable(_localMovements),
       _movementsStreamController.stream,
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // GRUPOS DE PLACAS / ITENS (N:N COM SUPORTE A PCIS COMPARTILHADAS)
+  // ---------------------------------------------------------------------------
+
+  RealtimeChannel? _productGroupsRealtimeChannel;
+  RealtimeChannel? _productGroupItemsRealtimeChannel;
+  bool _hasInitialProductGroupsFetch = false;
+
+  List<ProductGroupModel> get currentProductGroups =>
+      List.unmodifiable(_productGroups);
+
+  List<ProductGroupItemModel> get currentProductGroupItems =>
+      List.unmodifiable(_productGroupItems);
+
+  Stream<List<ProductGroupModel>> streamProductGroups() {
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialProductGroupsFetch) {
+        _hasInitialProductGroupsFetch = true;
+        unawaited(fetchProductGroups());
+      }
+      _subscribeProductGroupsRealtime();
+    }
+    return _streamWithInitial(
+      () => List.unmodifiable(_productGroups),
+      _productGroupsStreamController.stream,
+    );
+  }
+
+  Stream<List<ProductGroupItemModel>> streamProductGroupItems() {
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialProductGroupsFetch) {
+        _hasInitialProductGroupsFetch = true;
+        unawaited(fetchProductGroups());
+      }
+      _subscribeProductGroupsRealtime();
+    }
+    return _streamWithInitial(
+      () => List.unmodifiable(_productGroupItems),
+      _productGroupItemsStreamController.stream,
+    );
+  }
+
+  void _rebuildGroupCachesIfNeeded() {
+    if (_groupsByProductIdCache != null && _itemsByGroupIdCache != null) return;
+    final groupById = {for (final g in _productGroups) g.id: g};
+    final byProduct = <String, List<ProductGroupModel>>{};
+    final byGroup = <String, List<ProductGroupItemModel>>{};
+
+    for (final link in _productGroupItems) {
+      final grp = groupById[link.groupId];
+      if (grp == null) continue;
+      (byGroup[link.groupId] ??= []).add(link);
+      final list = byProduct[link.productId] ??= [];
+      if (!list.any((g) => g.id == grp.id)) {
+        list.add(grp);
+      }
+    }
+
+    for (final list in byGroup.values) {
+      list.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    }
+    for (final list in byProduct.values) {
+      list.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
+
+    _groupsByProductIdCache = byProduct;
+    _itemsByGroupIdCache = byGroup;
+  }
+
+  /// Busca O(1) de todos os grupos aos quais [productId] pertence (usado nos cards).
+  List<ProductGroupModel> getGroupsForProduct(String productId) {
+    _rebuildGroupCachesIfNeeded();
+    return List.unmodifiable(_groupsByProductIdCache?[productId] ?? const []);
+  }
+
+  /// Retorna outros grupos que também compartilham [productId] (ex: PCIs compartilhadas).
+  List<ProductGroupModel> getSharedGroupsForProduct(
+    String productId, {
+    String? excludeGroupId,
+  }) {
+    final all = getGroupsForProduct(productId);
+    if (excludeGroupId == null) return all;
+    return all.where((g) => g.id != excludeGroupId).toList();
+  }
+
+  /// Retorna todos os vínculos de itens pertencentes ao grupo [groupId].
+  List<ProductGroupItemModel> getItemsForGroup(String groupId) {
+    _rebuildGroupCachesIfNeeded();
+    return List.unmodifiable(_itemsByGroupIdCache?[groupId] ?? const []);
+  }
+
+  ProductGroupModel? getGroupById(String groupId) {
+    for (final g in _productGroups) {
+      if (g.id == groupId) return g;
+    }
+    return null;
+  }
+
+  /// Calcula o total consolidado de unidades de um grupo (soma dos produtos ativos vinculados).
+  double computeGroupTotalQuantity(String groupId) {
+    final links = getItemsForGroup(groupId);
+    double sum = 0;
+    final seen = <String>{};
+    for (final link in links) {
+      if (!seen.add(link.productId)) continue;
+      final prod = getProductById(link.productId);
+      if (prod != null && !prod.isArchived) {
+        sum += prod.quantity;
+      }
+    }
+    return (sum * 1000).roundToDouble() / 1000;
+  }
+
+  Future<void> fetchProductGroups() async {
+    if (_isLocalMode || _client == null) return;
+    try {
+      final groupsRes = await _client!
+          .from(AppConstants.tableProductGroups)
+          .select()
+          .order('name', ascending: true);
+      final itemsRes = await _client!
+          .from(AppConstants.tableProductGroupItems)
+          .select()
+          .order('sort_order', ascending: true);
+
+      _productGroups = (groupsRes as List)
+          .map((e) => ProductGroupModel.fromMap(e as Map<String, dynamic>))
+          .toList();
+      _productGroupItems = (itemsRes as List)
+          .map((e) => ProductGroupItemModel.fromMap(e as Map<String, dynamic>))
+          .toList();
+      _invalidateGroupCaches();
+
+      await LocalCacheService.instance.saveProductGroups(_productGroups);
+      await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+
+      if (!_productGroupsStreamController.isClosed) {
+        _productGroupsStreamController.add(List.unmodifiable(_productGroups));
+      }
+      if (!_productGroupItemsStreamController.isClosed) {
+        _productGroupItemsStreamController.add(List.unmodifiable(_productGroupItems));
+      }
+    } catch (e) {
+      debugPrint('Aviso ao buscar product_groups do Supabase (rode a migração SQL se ainda não rodou): $e');
+    }
+  }
+
+  void _subscribeProductGroupsRealtime() {
+    if (_client == null) return;
+    _productGroupsRealtimeChannel ??= _client!
+        .channel('public:product_groups_live')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: AppConstants.tableProductGroups,
+          callback: (_) => unawaited(fetchProductGroups()),
+        )
+        .subscribe();
+
+    _productGroupItemsRealtimeChannel ??= _client!
+        .channel('public:product_group_items_live')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: AppConstants.tableProductGroupItems,
+          callback: (_) => unawaited(fetchProductGroups()),
+        )
+        .subscribe();
+  }
+
+  Future<ProductGroupModel> createProductGroup({
+    required String name,
+    String? description,
+    String masterCategory = 'eletronica',
+    String colorHex = '#2563EB',
+    List<({String productId, String? stageLabel})> initialItems = const [],
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Informe um nome para o grupo.');
+    }
+    if (_productGroups.any((g) => g.name.toLowerCase() == cleanName.toLowerCase())) {
+      throw Exception('Já existe um grupo chamado "$cleanName".');
+    }
+
+    final now = DateTime.now();
+    final tempId = 'grp-${now.microsecondsSinceEpoch}';
+    final newGroup = ProductGroupModel(
+      id: tempId,
+      name: cleanName,
+      description: (description != null && description.trim().isNotEmpty)
+          ? description.trim()
+          : null,
+      masterCategory: masterCategory.trim().toLowerCase(),
+      colorHex: colorHex,
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    _productGroups.add(newGroup);
+    _productGroups.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+    final List<ProductGroupItemModel> createdLinks = [];
+    for (int i = 0; i < initialItems.length; i++) {
+      final entry = initialItems[i];
+      createdLinks.add(ProductGroupItemModel(
+        id: 'grpi-${now.microsecondsSinceEpoch}-$i',
+        groupId: newGroup.id,
+        productId: entry.productId,
+        stageLabel: (entry.stageLabel != null && entry.stageLabel!.trim().isNotEmpty)
+            ? entry.stageLabel!.trim()
+            : null,
+        sortOrder: i,
+        createdAt: now,
+      ));
+    }
+    _productGroupItems.addAll(createdLinks);
+    _invalidateGroupCaches();
+
+    await LocalCacheService.instance.saveProductGroups(_productGroups);
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+    _emitGroupStreams();
+
+    if (_isLocalMode || _client == null) {
+      return newGroup;
+    }
+
+    unawaited(_backgroundSyncCreateProductGroup(newGroup, createdLinks));
+    return newGroup;
+  }
+
+  Future<void> _backgroundSyncCreateProductGroup(
+    ProductGroupModel localGroup,
+    List<ProductGroupItemModel> localLinks,
+  ) async {
+    if (_client == null || _isLocalMode) return;
+    try {
+      final res = await _client!
+          .from(AppConstants.tableProductGroups)
+          .insert(localGroup.toMap(forDatabaseInsert: true))
+          .select()
+          .maybeSingle();
+
+      if (res != null) {
+        final serverGroup = ProductGroupModel.fromMap(res);
+        // Substitui ID temporário pelo UUID real do servidor
+        final gIdx = _productGroups.indexWhere((g) => g.id == localGroup.id);
+        if (gIdx != -1) {
+          _productGroups[gIdx] = serverGroup;
+        }
+        final updatedLinks = <ProductGroupItemModel>[];
+        for (int i = 0; i < _productGroupItems.length; i++) {
+          if (_productGroupItems[i].groupId == localGroup.id) {
+            final migrated = _productGroupItems[i].copyWith(groupId: serverGroup.id);
+            _productGroupItems[i] = migrated;
+            updatedLinks.add(migrated);
+          }
+        }
+        _invalidateGroupCaches();
+        await LocalCacheService.instance.saveProductGroups(_productGroups);
+        await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+        _emitGroupStreams();
+
+        if (updatedLinks.isNotEmpty) {
+          await _syncGroupItemsToSupabase(serverGroup.id, updatedLinks);
+        }
+      }
+    } catch (e) {
+      debugPrint('Aviso ao sincronizar criação de grupo no Supabase: $e');
+    }
+  }
+
+  Future<ProductGroupModel> updateProductGroup(ProductGroupModel group) async {
+    final cleanName = group.name.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('O nome do grupo não pode ser vazio.');
+    }
+    if (_productGroups.any((g) => g.id != group.id && g.name.toLowerCase() == cleanName.toLowerCase())) {
+      throw Exception('Já existe outro grupo chamado "$cleanName".');
+    }
+
+    final updated = group.copyWith(name: cleanName, updatedAt: DateTime.now());
+    final idx = _productGroups.indexWhere((g) => g.id == updated.id);
+    if (idx != -1) {
+      _productGroups[idx] = updated;
+      _productGroups.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    }
+    _invalidateGroupCaches();
+    await LocalCacheService.instance.saveProductGroups(_productGroups);
+    _emitGroupStreams();
+
+    if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(updated.id)) {
+      unawaited(_client!
+          .from(AppConstants.tableProductGroups)
+          .update({
+            'name': updated.name,
+            'description': updated.description,
+            'master_category': updated.masterCategory,
+            'color': updated.colorHex,
+          })
+          .eq('id', updated.id)
+          .then((_) {})
+          .catchError((e) => debugPrint('Aviso ao atualizar grupo no Supabase: $e')));
+    }
+    return updated;
+  }
+
+  /// Exclui um grupo (os produtos continuam intactos no estoque).
+  Future<void> deleteProductGroup(String groupId) async {
+    _productGroups.removeWhere((g) => g.id == groupId);
+    _productGroupItems.removeWhere((l) => l.groupId == groupId);
+    _invalidateGroupCaches();
+    await LocalCacheService.instance.saveProductGroups(_productGroups);
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+    _emitGroupStreams();
+
+    if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(groupId)) {
+      unawaited(_client!
+          .from(AppConstants.tableProductGroups)
+          .delete()
+          .eq('id', groupId)
+          .then((_) {})
+          .catchError((e) => debugPrint('Aviso ao excluir grupo no Supabase: $e')));
+    }
+  }
+
+  /// Substitui a lista de itens/estados vinculados a um grupo.
+  Future<void> setGroupItems(
+    String groupId,
+    List<({String productId, String? stageLabel})> entries,
+  ) async {
+    final now = DateTime.now();
+    _productGroupItems.removeWhere((l) => l.groupId == groupId);
+
+    final List<ProductGroupItemModel> newLinks = [];
+    final seen = <String>{};
+    for (int i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      if (!seen.add(entry.productId)) continue;
+      newLinks.add(ProductGroupItemModel(
+        id: 'grpi-${now.microsecondsSinceEpoch}-$i',
+        groupId: groupId,
+        productId: entry.productId,
+        stageLabel: (entry.stageLabel != null && entry.stageLabel!.trim().isNotEmpty)
+            ? entry.stageLabel!.trim()
+            : null,
+        sortOrder: i,
+        createdAt: now,
+      ));
+    }
+    _productGroupItems.addAll(newLinks);
+    _invalidateGroupCaches();
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+    _emitGroupStreams();
+
+    if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(groupId)) {
+      unawaited(_syncGroupItemsToSupabase(groupId, newLinks));
+    }
+  }
+
+  /// Atualiza todos os grupos aos quais um produto específico pertence (usado no formulário de produto).
+  Future<void> setProductGroups(String productId, List<String> targetGroupIds) async {
+    final targetSet = targetGroupIds.toSet();
+    final existingByGroup = <String, ProductGroupItemModel>{};
+    for (final link in _productGroupItems) {
+      if (link.productId == productId) {
+        existingByGroup[link.groupId] = link;
+      }
+    }
+
+    final removedGroups = <String>[];
+    final addedLinks = <ProductGroupItemModel>[];
+
+    _productGroupItems.removeWhere((link) {
+      if (link.productId == productId && !targetSet.contains(link.groupId)) {
+        removedGroups.add(link.groupId);
+        return true;
+      }
+      return false;
+    });
+
+    final now = DateTime.now();
+    int seq = 0;
+    for (final gid in targetSet) {
+      if (!existingByGroup.containsKey(gid)) {
+        final nextOrder = _productGroupItems.where((l) => l.groupId == gid).length;
+        final newLink = ProductGroupItemModel(
+          id: 'grpi-${now.microsecondsSinceEpoch}-${seq++}',
+          groupId: gid,
+          productId: productId,
+          sortOrder: nextOrder,
+          createdAt: now,
+        );
+        _productGroupItems.add(newLink);
+        addedLinks.add(newLink);
+      }
+    }
+
+    _invalidateGroupCaches();
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+    _emitGroupStreams();
+
+    if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(productId)) {
+      unawaited(_syncProductGroupsToSupabase(productId, removedGroups, addedLinks));
+    }
+  }
+
+  Future<void> removeProductFromGroup(String groupId, String productId) async {
+    _productGroupItems.removeWhere((l) => l.groupId == groupId && l.productId == productId);
+    _invalidateGroupCaches();
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+    _emitGroupStreams();
+
+    if (!_isLocalMode &&
+        _client != null &&
+        ProductModel.uuidRegex.hasMatch(groupId) &&
+        ProductModel.uuidRegex.hasMatch(productId)) {
+      unawaited(_client!
+          .from(AppConstants.tableProductGroupItems)
+          .delete()
+          .eq('group_id', groupId)
+          .eq('product_id', productId)
+          .then((_) {})
+          .catchError((e) => debugPrint('Aviso ao remover item do grupo no Supabase: $e')));
+    }
+  }
+
+  Future<void> _syncGroupItemsToSupabase(
+    String groupId,
+    List<ProductGroupItemModel> links,
+  ) async {
+    if (_client == null || _isLocalMode) return;
+    if (!ProductModel.uuidRegex.hasMatch(groupId)) return;
+    try {
+      await _client!
+          .from(AppConstants.tableProductGroupItems)
+          .delete()
+          .eq('group_id', groupId);
+
+      final validRows = links
+          .where((l) => ProductModel.uuidRegex.hasMatch(l.productId))
+          .map((l) => {
+                'group_id': groupId,
+                'product_id': l.productId,
+                if (l.stageLabel != null && l.stageLabel!.isNotEmpty)
+                  'stage_label': l.stageLabel,
+                'sort_order': l.sortOrder,
+              })
+          .toList();
+
+      if (validRows.isNotEmpty) {
+        await _client!.from(AppConstants.tableProductGroupItems).insert(validRows);
+      }
+    } catch (e) {
+      debugPrint('Aviso ao sincronizar itens do grupo no Supabase: $e');
+    }
+  }
+
+  Future<void> _syncProductGroupsToSupabase(
+    String productId,
+    List<String> removedGroupIds,
+    List<ProductGroupItemModel> addedLinks,
+  ) async {
+    if (_client == null || _isLocalMode) return;
+    try {
+      for (final gid in removedGroupIds) {
+        if (!ProductModel.uuidRegex.hasMatch(gid)) continue;
+        await _client!
+            .from(AppConstants.tableProductGroupItems)
+            .delete()
+            .eq('group_id', gid)
+            .eq('product_id', productId);
+      }
+      final rowsToAdd = addedLinks
+          .where((l) => ProductModel.uuidRegex.hasMatch(l.groupId))
+          .map((l) => {
+                'group_id': l.groupId,
+                'product_id': productId,
+                if (l.stageLabel != null && l.stageLabel!.isNotEmpty)
+                  'stage_label': l.stageLabel,
+                'sort_order': l.sortOrder,
+              })
+          .toList();
+      if (rowsToAdd.isNotEmpty) {
+        await _client!
+            .from(AppConstants.tableProductGroupItems)
+            .upsert(rowsToAdd, onConflict: 'group_id,product_id');
+      }
+    } catch (e) {
+      debugPrint('Aviso ao sincronizar grupos do produto no Supabase: $e');
+    }
+  }
+
+  void _emitGroupStreams() {
+    if (!_productGroupsStreamController.isClosed) {
+      _productGroupsStreamController.add(List.unmodifiable(_productGroups));
+    }
+    if (!_productGroupItemsStreamController.isClosed) {
+      _productGroupItemsStreamController.add(List.unmodifiable(_productGroupItems));
+    }
   }
 }

@@ -18,4 +18,6 @@ class AppConstants {
   static const String tableMasterCategories = 'master_categories';
   static const String tableOperatorPins = 'operator_pins';
   static const String tableStockMovements = 'stock_movements';
+  static const String tableProductGroups = 'product_groups';
+  static const String tableProductGroupItems = 'product_group_items';
 }

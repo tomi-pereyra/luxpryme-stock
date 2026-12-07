@@ -75,6 +75,21 @@ class SectorReportDialog extends StatefulWidget {
 
   static const String uncategorizedFilterId = '__sem_categoria__';
 
+  /// Retorna a quantidade efetiva de [p] para o relatório:
+  /// quando há filtro por categoria ativo e o produto possui estoque dividido por categoria,
+  /// retorna a soma apenas das categorias selecionadas; caso contrário, retorna o total do produto.
+  static double effectiveReportQuantity(
+    ProductModel p,
+    Set<String>? selectedCategoryIds,
+  ) {
+    if (selectedCategoryIds != null &&
+        selectedCategoryIds.isNotEmpty &&
+        p.hasCategorySplit) {
+      return p.quantityForCategories(selectedCategoryIds);
+    }
+    return p.quantity;
+  }
+
   /// Gera a lista de produtos filtrada por setor, categorias (opcional) e status de arquivamento,
   /// ordenada conforme escolhido.
   static List<ProductModel> buildSortedReportProducts({
@@ -181,10 +196,14 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
     List<ProductModel> reportItems,
     String sectorName,
     List<String> selectedCategoryNames,
+    Set<String> selectedCategoryIds,
   ) async {
     final doc = pw.Document();
     final nowStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
-    final totalUnits = reportItems.fold<double>(0, (acc, p) => acc + p.quantity);
+    final totalUnits = reportItems.fold<double>(
+      0,
+      (acc, p) => acc + SectorReportDialog.effectiveReportQuantity(p, selectedCategoryIds),
+    );
     final formattedTotal = ProductModel.formatQuantity(totalUnits, useThousandSeparator: true);
     final reportTitle = widget.isArchived
         ? 'Relatório de Produtos Arquivados - Setor: $sectorName'
@@ -196,10 +215,15 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
     final headers = ['Código Interno', 'Nome do Produto', 'Qtd. Estoque'];
     final rows = reportItems.map((p) {
       final code = (p.internalCode ?? p.code ?? '').trim();
+      final isFilteredSplit = selectedCategoryIds.isNotEmpty && p.hasCategorySplit;
+      final effQty = SectorReportDialog.effectiveReportQuantity(p, selectedCategoryIds);
+      final qtyStr = isFilteredSplit
+          ? '${ProductModel.formatQuantity(effQty)} ${p.unitSymbol} (Tot: ${ProductModel.formatQuantity(p.quantity)})'
+          : '${ProductModel.formatQuantity(effQty)} ${p.unitSymbol}';
       return [
         _sanitizePdfText(code.isEmpty ? '-' : code),
         _sanitizePdfText(p.name),
-        '${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}',
+        qtyStr,
       ];
     }).toList();
 
@@ -297,10 +321,16 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
     List<ProductModel> reportItems,
     String sectorName,
     List<String> selectedCategoryNames,
+    Set<String> selectedCategoryIds,
   ) async {
     setState(() => _isExporting = true);
     try {
-      final pdfData = await _buildPdfDocument(reportItems, sectorName, selectedCategoryNames);
+      final pdfData = await _buildPdfDocument(
+        reportItems,
+        sectorName,
+        selectedCategoryNames,
+        selectedCategoryIds,
+      );
       final savedPath = await SectorReportDialog.saveOrSharePdfFile(
         pdfBytes: pdfData.bytes,
         fileName: pdfData.fileName,
@@ -332,10 +362,16 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
     List<ProductModel> reportItems,
     String sectorName,
     List<String> selectedCategoryNames,
+    Set<String> selectedCategoryIds,
   ) async {
     setState(() => _isPrinting = true);
     try {
-      final pdfData = await _buildPdfDocument(reportItems, sectorName, selectedCategoryNames);
+      final pdfData = await _buildPdfDocument(
+        reportItems,
+        sectorName,
+        selectedCategoryNames,
+        selectedCategoryIds,
+      );
       await Printing.layoutPdf(
         name: pdfData.fileName,
         onLayout: (format) async => pdfData.bytes,
@@ -358,14 +394,18 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
     List<ProductModel> reportItems,
     String sectorName,
     List<String> selectedCategoryNames,
+    Set<String> selectedCategoryIds,
   ) async {
     final buffer = StringBuffer('\uFEFF'); // BOM UTF-8 para compatibilidade direta com Excel
-    buffer.writeln('Codigo_Interno;Nome;Quantidade_Estoque');
+    buffer.writeln('Codigo_Interno;Nome;Quantidade_Estoque;Total_Geral');
 
     for (final p in reportItems) {
       final code = (p.internalCode ?? p.code ?? '').trim().replaceAll(';', ',');
       final cleanName = p.name.replaceAll(';', ',');
-      buffer.writeln('${code.isEmpty ? "-" : code};$cleanName;${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}');
+      final effQty = SectorReportDialog.effectiveReportQuantity(p, selectedCategoryIds);
+      buffer.writeln(
+        '${code.isEmpty ? "-" : code};$cleanName;${ProductModel.formatQuantity(effQty)} ${p.unitSymbol};${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}',
+      );
     }
 
     final csvContent = buffer.toString();
@@ -469,7 +509,11 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                         sortOrder: _sortOrder,
                         categoryIds: effectiveSelectedCategories,
                       );
-                final totalUnits = reportItems.fold<double>(0, (sum, p) => sum + p.quantity);
+                final totalUnits = reportItems.fold<double>(
+                  0,
+                  (sum, p) =>
+                      sum + SectorReportDialog.effectiveReportQuantity(p, effectiveSelectedCategories),
+                );
 
                 return Dialog(
                   insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -865,6 +909,13 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                                 itemBuilder: (context, index) {
                                                   final p = reportItems[index];
                                                   final code = (p.internalCode ?? p.code ?? '').trim();
+                                                  final isFilteredSplit =
+                                                      effectiveSelectedCategories.isNotEmpty &&
+                                                          p.hasCategorySplit;
+                                                  final effQty = SectorReportDialog.effectiveReportQuantity(
+                                                    p,
+                                                    effectiveSelectedCategories,
+                                                  );
                                                   return Padding(
                                                     padding: EdgeInsets.symmetric(
                                                       horizontal: isCompactTable ? 8 : 12,
@@ -896,16 +947,31 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                                         const SizedBox(width: 6),
                                                         SizedBox(
                                                           width: stockColWidth,
-                                                          child: Text(
-                                                            '${ProductModel.formatQuantity(p.quantity)} ${p.unitSymbol}',
-                                                            textAlign: TextAlign.right,
-                                                            style: GoogleFonts.inter(
-                                                              fontSize: 12,
-                                                              fontWeight: FontWeight.w700,
-                                                              color: p.quantity > 0
-                                                                  ? AppColors.stockNormal
-                                                                  : AppColors.stockZero,
-                                                            ),
+                                                          child: Column(
+                                                            crossAxisAlignment: CrossAxisAlignment.end,
+                                                            mainAxisSize: MainAxisSize.min,
+                                                            children: [
+                                                              Text(
+                                                                '${ProductModel.formatQuantity(effQty)} ${p.unitSymbol}',
+                                                                textAlign: TextAlign.right,
+                                                                style: GoogleFonts.inter(
+                                                                  fontSize: 12,
+                                                                  fontWeight: FontWeight.w700,
+                                                                  color: effQty > 0
+                                                                      ? AppColors.stockNormal
+                                                                      : AppColors.stockZero,
+                                                                ),
+                                                              ),
+                                                              if (isFilteredSplit)
+                                                                Text(
+                                                                  'Tot: ${ProductModel.formatQuantity(p.quantity)}',
+                                                                  textAlign: TextAlign.right,
+                                                                  style: GoogleFonts.inter(
+                                                                    fontSize: 9.5,
+                                                                    color: AppColors.textSecondary,
+                                                                  ),
+                                                                ),
+                                                            ],
                                                           ),
                                                         ),
                                                       ],
@@ -937,7 +1003,12 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                 label: const Text('Salvar / Copiar CSV'),
                                 onPressed: reportItems.isEmpty
                                     ? null
-                                    : () => _exportCsv(reportItems, sectorName, selectedCategoryNames),
+                                    : () => _exportCsv(
+                                          reportItems,
+                                          sectorName,
+                                          selectedCategoryNames,
+                                          effectiveSelectedCategories,
+                                        ),
                               ),
                               OutlinedButton.icon(
                                 icon: _isPrinting
@@ -950,7 +1021,12 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                 label: Text(_isPrinting ? 'Imprimindo...' : 'Imprimir'),
                                 onPressed: (reportItems.isEmpty || _isPrinting || _isExporting)
                                     ? null
-                                    : () => _printPdf(reportItems, sectorName, selectedCategoryNames),
+                                    : () => _printPdf(
+                                          reportItems,
+                                          sectorName,
+                                          selectedCategoryNames,
+                                          effectiveSelectedCategories,
+                                        ),
                               ),
                               ElevatedButton.icon(
                                 icon: _isExporting
@@ -966,7 +1042,12 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                 label: Text(_isExporting ? 'Exportando PDF...' : 'Exportar PDF'),
                                 onPressed: (reportItems.isEmpty || _isExporting || _isPrinting)
                                     ? null
-                                    : () => _exportPdfFile(reportItems, sectorName, selectedCategoryNames),
+                                    : () => _exportPdfFile(
+                                          reportItems,
+                                          sectorName,
+                                          selectedCategoryNames,
+                                          effectiveSelectedCategories,
+                                        ),
                               ),
                             ],
                           ),

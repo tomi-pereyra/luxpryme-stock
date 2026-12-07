@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/category_model.dart';
+import '../../../data/models/product_group_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'categories_manage_dialog.dart';
@@ -41,19 +42,50 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   late Set<String> _selectedMasterCategories;
   late Set<String> _selectedCategoryIds;
   late Set<String> _selectedSubcategories;
+  late Set<String> _selectedGroupIds;
   late String _selectedUnit;
+  bool _splitByCategory = false;
+  final Map<String, TextEditingController> _catQtyControllers = {};
   final Set<String> _extraAvailableSubcategories = {};
   bool _showAllSectorCategories = false;
   bool _isLoading = false;
   String? _errorMessage;
   late final Stream<List<CategoryModel>> _categoriesStream;
+  late final Stream<List<ProductGroupModel>> _groupsStream;
 
   bool get isEditing => widget.productToEdit != null;
+
+  bool get _isCategorySplitActive =>
+      _splitByCategory && _selectedCategoryIds.length >= 2;
+
+  TextEditingController _controllerForCategory(String cid, {double initial = 0}) {
+    return _catQtyControllers.putIfAbsent(
+      cid,
+      () => TextEditingController(text: ProductModel.formatQuantity(initial)),
+    );
+  }
+
+  double _computeSplitTotal() {
+    double sum = 0;
+    for (final cid in _selectedCategoryIds) {
+      final ctrl = _catQtyControllers[cid];
+      final val = ctrl != null ? (ProductModel.parseQuantity(ctrl.text) ?? 0.0) : 0.0;
+      if (val > 0) sum += val;
+    }
+    return (sum * 1000).roundToDouble() / 1000;
+  }
+
+  void _syncTotalFromSplit() {
+    if (!_isCategorySplitActive) return;
+    final total = _computeSplitTotal();
+    _quantityController.text = ProductModel.formatQuantity(total);
+  }
 
   @override
   void initState() {
     super.initState();
     _categoriesStream = InventoryService.instance.streamCategories();
+    _groupsStream = InventoryService.instance.streamProductGroups();
     final p = widget.productToEdit;
 
     _nameController = TextEditingController(text: p?.name ?? '');
@@ -90,6 +122,25 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       _selectedCategoryIds = {};
     }
 
+    // Inicializa divisão por categoria se já estiver ativa no produto
+    if (p != null && p.hasCategorySplit) {
+      _splitByCategory = true;
+      for (final cid in _selectedCategoryIds) {
+        _controllerForCategory(cid, initial: p.quantityForCategory(cid));
+      }
+      _syncTotalFromSplit();
+    }
+
+    // Inicializa grupos aos quais o produto pertence
+    if (p != null && p.id.isNotEmpty) {
+      _selectedGroupIds = InventoryService.instance
+          .getGroupsForProduct(p.id)
+          .map((g) => g.id)
+          .toSet();
+    } else {
+      _selectedGroupIds = {};
+    }
+
     // Inicializa sub-categorias selecionadas (suporta múltiplas)
     final initialSubs = <String>{};
     if (p != null) {
@@ -111,6 +162,9 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     _minQuantityController.dispose();
     _locationController.dispose();
     _notesController.dispose();
+    for (final ctrl in _catQtyControllers.values) {
+      ctrl.dispose();
+    }
     super.dispose();
   }
 
@@ -169,14 +223,43 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     if (!_formKey.currentState!.validate()) return;
 
     final bool allowsDec = _selectedUnit != 'un';
-    final double? parsedQty = ProductModel.parseQuantity(_quantityController.text);
     final double? parsedMinQty = ProductModel.parseQuantity(_minQuantityController.text);
-    final double qty = parsedQty != null
-        ? (allowsDec ? parsedQty : parsedQty.roundToDouble())
-        : 0;
     final double minQty = parsedMinQty != null
         ? (allowsDec ? parsedMinQty : parsedMinQty.roundToDouble())
         : 10;
+
+    final liveCategories = InventoryService.instance.currentCategories.isNotEmpty
+        ? InventoryService.instance.currentCategories
+        : widget.categories;
+    final validSelectedIds = _selectedCategoryIds
+        .where((cid) => liveCategories.any((c) => c.id == cid))
+        .toList();
+
+    Map<String, double> finalCategoryQuantities = const {};
+    double qty;
+
+    if (_splitByCategory && validSelectedIds.length >= 2) {
+      final map = <String, double>{};
+      for (final cid in validSelectedIds) {
+        final rawText = _catQtyControllers[cid]?.text ?? '0';
+        final parsed = ProductModel.parseQuantity(rawText);
+        if (parsed == null || parsed < 0) {
+          final catName = InventoryService.instance.getCategoryNameById(cid);
+          setState(() {
+            _errorMessage = 'Quantidade inválida na categoria "$catName".';
+          });
+          return;
+        }
+        map[cid] = allowsDec ? parsed : parsed.roundToDouble();
+      }
+      finalCategoryQuantities = Map.unmodifiable(map);
+      qty = ProductModel.sumCategoryQuantities(finalCategoryQuantities);
+    } else {
+      final double? parsedQty = ProductModel.parseQuantity(_quantityController.text);
+      qty = parsedQty != null
+          ? (allowsDec ? parsedQty : parsedQty.roundToDouble())
+          : 0;
+    }
 
     if (qty < 0) {
       setState(() {
@@ -191,12 +274,6 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     });
 
     try {
-      final liveCategories = InventoryService.instance.currentCategories.isNotEmpty
-          ? InventoryService.instance.currentCategories
-          : widget.categories;
-      final validSelectedIds = _selectedCategoryIds
-          .where((cid) => liveCategories.any((c) => c.id == cid))
-          .toList();
       final categoryNameList = liveCategories
           .where((c) => validSelectedIds.contains(c.id))
           .map((c) => c.name)
@@ -212,8 +289,12 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
       final subcategoriesList = _selectedSubcategories.toList();
       final subcategory = subcategoriesList.isNotEmpty ? subcategoriesList.first : null;
 
+      final productId = isEditing
+          ? widget.productToEdit!.id
+          : 'prod-${DateTime.now().millisecondsSinceEpoch}';
+
       final product = ProductModel(
-        id: widget.productToEdit?.id ?? '',
+        id: productId,
         name: _nameController.text.trim(),
         code: internalCode ?? manufacturerCode,
         internalCode: internalCode,
@@ -235,10 +316,15 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
             : _notesController.text.trim(),
         isArchived: widget.productToEdit?.isArchived ?? false,
         createdAt: widget.productToEdit?.createdAt,
+        categoryQuantities: finalCategoryQuantities,
       );
 
       if (isEditing) {
         await InventoryService.instance.updateProduct(product);
+        await InventoryService.instance.setProductGroups(
+          product.id,
+          _selectedGroupIds.toList(),
+        );
       } else {
         // Exige autenticação por PIN de 4 dígitos para cadastrar novo produto
         final pin = await PinConfirmationDialog.show(
@@ -258,6 +344,12 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         }
 
         await InventoryService.instance.createProduct(product, pin: pin);
+        if (_selectedGroupIds.isNotEmpty) {
+          await InventoryService.instance.setProductGroups(
+            product.id,
+            _selectedGroupIds.toList(),
+          );
+        }
       }
 
       if (mounted) {
@@ -655,8 +747,29 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                     setState(() {
                                       if (selected) {
                                         _selectedCategoryIds.add(cat.id);
+                                        if (_splitByCategory) {
+                                          _controllerForCategory(cat.id, initial: 0);
+                                          _syncTotalFromSplit();
+                                        }
+                                        _errorMessage = null;
                                       } else {
+                                        if (_isCategorySplitActive) {
+                                          final catVal = ProductModel.parseQuantity(
+                                                  _catQtyControllers[cat.id]?.text ?? '0') ??
+                                              0;
+                                          if (catVal > 0) {
+                                            _errorMessage =
+                                                'Zere ou transfira o saldo (${ProductModel.formatQuantity(catVal)} $_selectedUnit) da categoria "${cat.name}" antes de removê-la.';
+                                            return;
+                                          }
+                                        }
                                         _selectedCategoryIds.remove(cat.id);
+                                        if (_selectedCategoryIds.length < 2) {
+                                          _splitByCategory = false;
+                                        } else if (_splitByCategory) {
+                                          _syncTotalFromSplit();
+                                        }
+                                        _errorMessage = null;
                                       }
                                     });
                                   },
@@ -838,6 +951,163 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                       ),
                       const SizedBox(height: 16),
 
+                      // Divisão opcional de estoque por categoria (disponível com 2+ categorias)
+                      if (_selectedCategoryIds.length >= 2) ...[
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: _isCategorySplitActive
+                                ? const Color(0xFFEFF6FF)
+                                : AppColors.background,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: _isCategorySplitActive
+                                  ? AppColors.primaryLight
+                                  : AppColors.border,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.call_split, size: 18, color: AppColors.primary),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Separar estoque por categoria',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Divide o total entre cada categoria (ex: 500 Revisar + 500 PTH = 1.000).',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 11,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Switch(
+                                    value: _splitByCategory,
+                                    onChanged: (val) {
+                                      setState(() {
+                                        _splitByCategory = val;
+                                        if (val) {
+                                          final currentTotal =
+                                              ProductModel.parseQuantity(_quantityController.text) ?? 0.0;
+                                          final orderedIds = _selectedCategoryIds.toList();
+                                          bool anyExistingNonZero = false;
+                                          for (final cid in orderedIds) {
+                                            final v = ProductModel.parseQuantity(
+                                                    _catQtyControllers[cid]?.text ?? '') ??
+                                                0.0;
+                                            if (v > 0) anyExistingNonZero = true;
+                                          }
+                                          for (int i = 0; i < orderedIds.length; i++) {
+                                            final cid = orderedIds[i];
+                                            if (!anyExistingNonZero) {
+                                              final ctrl = _controllerForCategory(cid);
+                                              ctrl.text = ProductModel.formatQuantity(
+                                                i == 0 ? currentTotal : 0,
+                                              );
+                                            } else {
+                                              _controllerForCategory(cid, initial: 0);
+                                            }
+                                          }
+                                          _syncTotalFromSplit();
+                                        } else {
+                                          final total = _computeSplitTotal();
+                                          _quantityController.text =
+                                              ProductModel.formatQuantity(total);
+                                        }
+                                      });
+                                    },
+                                  ),
+                                ],
+                              ),
+                              if (_isCategorySplitActive) ...[
+                                const SizedBox(height: 10),
+                                const Divider(height: 1, color: AppColors.border),
+                                const SizedBox(height: 10),
+                                ..._selectedCategoryIds.map((cid) {
+                                  final catName =
+                                      InventoryService.instance.getCategoryNameById(cid);
+                                  final ctrl = _controllerForCategory(cid, initial: 0);
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          flex: 3,
+                                          child: Text(
+                                            catName,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          flex: 2,
+                                          child: TextFormField(
+                                            controller: ctrl,
+                                            keyboardType: TextInputType.numberWithOptions(
+                                              decimal: _selectedUnit != 'un',
+                                            ),
+                                            inputFormatters: [
+                                              _selectedUnit == 'un'
+                                                  ? FilteringTextInputFormatter.digitsOnly
+                                                  : FilteringTextInputFormatter.allow(
+                                                      RegExp(r'[0-9.,]')),
+                                            ],
+                                            onChanged: (_) {
+                                              setState(() {
+                                                _syncTotalFromSplit();
+                                              });
+                                            },
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              filled: true,
+                                              fillColor: Colors.white,
+                                              hintText: '0',
+                                              suffixText: _selectedUnit,
+                                              contentPadding: const EdgeInsets.symmetric(
+                                                  horizontal: 10, vertical: 9),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    'Total somado: ${ProductModel.formatQuantity(_computeSplitTotal(), useThousandSeparator: true)} $_selectedUnit',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.primaryDark,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+
                       // Quantidade e Estoque Mínimo
                       Row(
                         children: [
@@ -846,15 +1116,18 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  isEditing
-                                      ? 'Estoque Atual ($_selectedUnit) *'
-                                      : 'Quantidade Inicial ($_selectedUnit) *',
+                                  _isCategorySplitActive
+                                      ? 'Total Automático ($_selectedUnit)'
+                                      : (isEditing
+                                          ? 'Estoque Atual ($_selectedUnit) *'
+                                          : 'Quantidade Inicial ($_selectedUnit) *'),
                                   style: GoogleFonts.inter(
                                       fontSize: 13, fontWeight: FontWeight.w600),
                                 ),
                                 const SizedBox(height: 6),
                                 TextFormField(
                                   controller: _quantityController,
+                                  readOnly: _isCategorySplitActive,
                                   keyboardType: TextInputType.numberWithOptions(
                                     decimal: _selectedUnit != 'un',
                                   ),
@@ -866,8 +1139,11 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                   decoration: InputDecoration(
                                     hintText: _selectedUnit == 'un' ? '0' : 'Ex: 1,5',
                                     suffixText: _selectedUnit,
+                                    filled: _isCategorySplitActive,
+                                    fillColor: _isCategorySplitActive ? Colors.grey.shade100 : null,
                                   ),
                                   validator: (val) {
+                                    if (_isCategorySplitActive) return null;
                                     if (val == null || val.trim().isEmpty) {
                                       return 'Informe a quantidade';
                                     }
@@ -913,6 +1189,73 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                         ],
                       ),
                       const SizedBox(height: 16),
+
+                      // Grupos de Placas / Itens (N:N - Opcional)
+                      StreamBuilder<List<ProductGroupModel>>(
+                        stream: _groupsStream,
+                        initialData: InventoryService.instance.currentProductGroups,
+                        builder: (context, groupSnap) {
+                          final groups = groupSnap.data ?? InventoryService.instance.currentProductGroups;
+                          if (groups.isEmpty) return const SizedBox.shrink();
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Grupos de Placas / Itens (Opcional — pode marcar vários)',
+                                style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 8),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppColors.background,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: AppColors.border),
+                                ),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: groups.map((grp) {
+                                    final isSelected = _selectedGroupIds.contains(grp.id);
+                                    return FilterChip(
+                                      avatar: Icon(
+                                        Icons.workspaces_outlined,
+                                        size: 15,
+                                        color: isSelected ? grp.color : AppColors.textSecondary,
+                                      ),
+                                      label: Text(
+                                        grp.name,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 12,
+                                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                                          color: isSelected ? grp.color : AppColors.textPrimary,
+                                        ),
+                                      ),
+                                      selected: isSelected,
+                                      selectedColor: grp.color.withValues(alpha: 0.14),
+                                      checkmarkColor: grp.color,
+                                      side: BorderSide(
+                                        color: isSelected ? grp.color : AppColors.border,
+                                      ),
+                                      onSelected: (checked) {
+                                        setState(() {
+                                          if (checked) {
+                                            _selectedGroupIds.add(grp.id);
+                                          } else {
+                                            _selectedGroupIds.remove(grp.id);
+                                          }
+                                        });
+                                      },
+                                    );
+                                  }).toList(),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+                          );
+                        },
+                      ),
 
                       // Localização Física
                       Text(

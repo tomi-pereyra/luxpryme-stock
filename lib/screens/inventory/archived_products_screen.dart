@@ -11,6 +11,7 @@ import '../../data/models/product_model.dart';
 import '../../data/services/cart_service.dart';
 import '../../data/services/inventory_service.dart';
 import 'inventory_screen.dart' show SortOption;
+import 'groups_screen.dart';
 import 'widgets/cart_modal.dart';
 import 'widgets/categories_manage_dialog.dart';
 import 'widgets/category_filter_bar.dart';
@@ -952,11 +953,22 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                                 final product = filteredArchived[index];
                                 return ProductCard(
                                   product: product,
+                                  activeCategoryId: effectiveCategoryId,
                                   onEdit: () => _openEditProductDialog(product, categories),
                                   onDelete: () => _handleDeleteProduct(product),
                                   onOpenCart: _openCartModal,
                                   onMoveMasterCategory: () => _openMoveMasterCategoryDialog(product),
                                   onArchiveToggle: () => _handleUnarchiveProduct(product),
+                                  onOpenGroup: (grp) {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => GroupsScreen(
+                                          initialGroupId: grp.id,
+                                          initialSectorId: _selectedMasterCategory,
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 );
                               },
                             ),

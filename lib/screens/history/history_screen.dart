@@ -1423,8 +1423,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Widget _buildSingleMovementCard(StockMovementModel m) {
+    final isTransfer = m.type.toUpperCase() == 'CATEGORY_TRANSFER';
     final isEntry = m.isEntry;
     final isCart = m.type.toUpperCase().startsWith('CART_');
+
+    final Color badgeBg = isTransfer
+        ? const Color(0xFFEDE9FE)
+        : (isEntry ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2));
+    final Color badgeFg = isTransfer
+        ? const Color(0xFF7C3AED)
+        : (isEntry ? AppColors.stockNormal : AppColors.stockZero);
+    final IconData badgeIcon = isTransfer
+        ? Icons.swap_horiz
+        : (isEntry ? Icons.arrow_downward : Icons.arrow_upward);
 
     return Container(
       padding: const EdgeInsets.all(12),
@@ -1438,13 +1449,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: isEntry ? const Color(0xFFDCFCE7) : const Color(0xFFFEE2E2),
+              color: badgeBg,
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(
-              isEntry ? Icons.arrow_downward : Icons.arrow_upward,
+              badgeIcon,
               size: 18,
-              color: isEntry ? AppColors.stockNormal : AppColors.stockZero,
+              color: badgeFg,
             ),
           ),
           const SizedBox(width: 12),
@@ -1469,24 +1480,34 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: isCart ? AppColors.primaryContainer : Colors.grey.shade100,
+                        color: isTransfer
+                            ? const Color(0xFFEDE9FE)
+                            : (isCart ? AppColors.primaryContainer : Colors.grey.shade100),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            isCart ? Icons.shopping_cart_outlined : Icons.tune,
+                            isTransfer
+                                ? Icons.swap_horiz
+                                : (isCart ? Icons.shopping_cart_outlined : Icons.tune),
                             size: 11,
-                            color: isCart ? AppColors.primary : AppColors.textSecondary,
+                            color: isTransfer
+                                ? const Color(0xFF7C3AED)
+                                : (isCart ? AppColors.primary : AppColors.textSecondary),
                           ),
                           const SizedBox(width: 3),
                           Text(
-                            isCart ? 'Carrinho' : 'Ajuste Direto',
+                            isTransfer
+                                ? 'Transferência'
+                                : (isCart ? 'Carrinho' : 'Ajuste Direto'),
                             style: GoogleFonts.inter(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
-                              color: isCart ? AppColors.primary : AppColors.textSecondary,
+                              color: isTransfer
+                                  ? const Color(0xFF7C3AED)
+                                  : (isCart ? AppColors.primary : AppColors.textSecondary),
                             ),
                           ),
                         ],
@@ -1497,6 +1518,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 const SizedBox(height: 2),
                 Wrap(
                   spacing: 8,
+                  runSpacing: 3,
                   children: [
                     if (m.internalCode != null && m.internalCode!.isNotEmpty)
                       Text(
@@ -1507,6 +1529,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       Text(
                         'P/N: ${m.manufacturerCode}',
                         style: GoogleFonts.robotoMono(fontSize: 11, color: AppColors.textSecondary),
+                      ),
+                    if (m.targetCategoryName != null && m.targetCategoryName!.isNotEmpty)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF5F3FF),
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: const Color(0xFFDDD6FE)),
+                        ),
+                        child: Text(
+                          'Cat: ${m.targetCategoryName}',
+                          style: GoogleFonts.inter(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF6D28D9),
+                          ),
+                        ),
                       ),
                     Text(
                       'Pessoa: ${m.operatorName}',
@@ -1552,11 +1591,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                '${isEntry ? "+" : ""}${ProductModel.formatQuantity(m.delta)}',
+                isTransfer
+                    ? '↔'
+                    : '${isEntry ? "+" : ""}${ProductModel.formatQuantity(m.delta)}',
                 style: GoogleFonts.inter(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
-                  color: isEntry ? AppColors.stockNormal : AppColors.stockZero,
+                  color: badgeFg,
                 ),
               ),
               Text(

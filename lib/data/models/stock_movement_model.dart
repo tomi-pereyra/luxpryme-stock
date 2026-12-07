@@ -20,6 +20,7 @@ class StockMovementModel {
   final String operatorName;
   final String? pinUsed;
   final String? notes;
+  final String? targetCategoryName;
   final DateTime createdAt;
 
   const StockMovementModel({
@@ -37,6 +38,7 @@ class StockMovementModel {
     required this.operatorName,
     this.pinUsed,
     this.notes,
+    this.targetCategoryName,
     required this.createdAt,
   })  : delta = delta is double ? delta : delta * 1.0,
         previousQuantity = previousQuantity is double ? previousQuantity : previousQuantity * 1.0,
@@ -85,6 +87,7 @@ class StockMovementModel {
       operatorName: map['operator_name']?.toString() ?? 'Operador',
       pinUsed: map['pin_used']?.toString(),
       notes: cleanNotes,
+      targetCategoryName: map['target_category_name']?.toString(),
       createdAt: map['created_at'] != null
           ? DateTime.tryParse(map['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
@@ -119,6 +122,8 @@ class StockMovementModel {
       'operator_name': operatorName,
       if (pinUsed != null && pinUsed!.isNotEmpty) 'pin_used': pinUsed,
       if (serializedNotes != null && serializedNotes.isNotEmpty) 'notes': serializedNotes,
+      if (targetCategoryName != null && targetCategoryName!.trim().isNotEmpty)
+        'target_category_name': targetCategoryName!.trim(),
       'created_at': createdAt.toIso8601String(),
     };
 
@@ -150,6 +155,7 @@ class StockMovementModel {
     String? operatorName,
     String? pinUsed,
     String? notes,
+    String? targetCategoryName,
     DateTime? createdAt,
   }) {
     return StockMovementModel(
@@ -167,6 +173,7 @@ class StockMovementModel {
       operatorName: operatorName ?? this.operatorName,
       pinUsed: pinUsed ?? this.pinUsed,
       notes: notes ?? this.notes,
+      targetCategoryName: targetCategoryName ?? this.targetCategoryName,
       createdAt: createdAt ?? this.createdAt,
     );
   }

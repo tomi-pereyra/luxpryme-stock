@@ -2,31 +2,37 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/app_snackbar.dart';
+import '../../../data/models/product_group_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'add_to_cart_dialog.dart';
+import 'category_stock_dialogs.dart';
 import 'duplicate_stock_dialog.dart';
 
 class ProductCard extends StatelessWidget {
   final ProductModel product;
   final Map<String, String>? categoryNameMap;
+  final String? activeCategoryId;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onOpenCart;
   final VoidCallback? onMoveMasterCategory;
   final VoidCallback? onArchiveToggle;
   final VoidCallback? onDuplicateStock;
+  final ValueChanged<ProductGroupModel>? onOpenGroup;
 
   const ProductCard({
     super.key,
     required this.product,
     this.categoryNameMap,
+    this.activeCategoryId,
     required this.onEdit,
     required this.onDelete,
     required this.onOpenCart,
     this.onMoveMasterCategory,
     this.onArchiveToggle,
     this.onDuplicateStock,
+    this.onOpenGroup,
   });
 
   Color _getStatusColor() {
@@ -59,36 +65,76 @@ class ProductCard extends StatelessWidget {
     // Sempre consulta o saldo mais recente em memória para suportar cliques muito rápidos sem perder unidades
     targetProduct = InventoryService.instance.getProductById(targetProduct.id) ?? targetProduct;
 
-    if (delta < 0 && targetProduct.quantity <= 0) {
+    String? selectedCategoryId;
+    String? selectedCategoryName;
+    if (targetProduct.hasCategorySplit) {
+      final pickedCat = await CategoryStockDialogs.pickCategory(
+        context,
+        product: targetProduct,
+        categoryNameMap: categoryNameMap,
+        preferredCategoryId: activeCategoryId,
+        requirePositiveStock: delta < 0,
+        actionTitle: delta > 0
+            ? 'Adicionar +1 ${targetProduct.unitSymbol} em qual categoria?'
+            : 'Retirar -1 ${targetProduct.unitSymbol} de qual categoria?',
+      );
+      if (pickedCat == null || !context.mounted) return;
+      selectedCategoryId = pickedCat.categoryId;
+      selectedCategoryName = pickedCat.categoryName;
+      // Relê após o diálogo de escolha de categoria
+      targetProduct = InventoryService.instance.getProductById(targetProduct.id) ?? targetProduct;
+    }
+
+    final double availableBalance = (selectedCategoryId != null && targetProduct.hasCategorySplit)
+        ? targetProduct.quantityForCategory(selectedCategoryId)
+        : targetProduct.quantity;
+
+    if (delta < 0 && availableBalance <= 0) {
       AppSnackBar.show(
         context,
         backgroundColor: AppColors.stockZero,
-        message: 'O estoque deste setor já está com 0 ${targetProduct.unitSymbol}.',
+        message: selectedCategoryName != null
+            ? 'A categoria "$selectedCategoryName" já está com 0 ${targetProduct.unitSymbol}.'
+            : 'O estoque deste setor já está com 0 ${targetProduct.unitSymbol}.',
         duration: const Duration(milliseconds: 2000),
       );
       return;
     }
 
     final num effectiveDelta =
-        (delta < 0 && targetProduct.quantity + delta < 0)
-            ? -targetProduct.quantity
+        (delta < 0 && availableBalance + delta < 0)
+            ? -availableBalance
             : delta;
 
     try {
-      final newQty = await InventoryService.instance.quickAdjustUnit(
+      final newTotalQty = await InventoryService.instance.quickAdjustUnit(
         product: targetProduct,
         delta: effectiveDelta,
+        categoryId: selectedCategoryId,
+        categoryName: selectedCategoryName,
       );
       if (context.mounted) {
         final formattedDelta = ProductModel.formatQuantity(effectiveDelta.abs());
-        final formattedNewQty = ProductModel.formatQuantity(newQty, useThousandSeparator: true);
+        final updatedLive = InventoryService.instance.getProductById(targetProduct.id);
+        final String balanceText;
+        if (selectedCategoryId != null && selectedCategoryName != null && updatedLive != null) {
+          final newCatQty = ProductModel.formatQuantity(
+            updatedLive.quantityForCategory(selectedCategoryId),
+            useThousandSeparator: true,
+          );
+          final totalFmt = ProductModel.formatQuantity(newTotalQty, useThousandSeparator: true);
+          balanceText = '$selectedCategoryName: $newCatQty ${targetProduct.unitSymbol} (Total: $totalFmt)';
+        } else {
+          final formattedNewQty = ProductModel.formatQuantity(newTotalQty, useThousandSeparator: true);
+          balanceText = 'Estoque atual: $formattedNewQty ${targetProduct.unitSymbol}';
+        }
         AppSnackBar.show(
           context,
           backgroundColor: effectiveDelta > 0 ? AppColors.stockNormal : AppColors.primary,
           icon: effectiveDelta > 0 ? Icons.add_circle_outline : Icons.remove_circle_outline,
           message: effectiveDelta > 0
-              ? '+$formattedDelta ${targetProduct.unitSymbol} registrado! Estoque atual: $formattedNewQty ${targetProduct.unitSymbol}'
-              : '-$formattedDelta ${targetProduct.unitSymbol} registrado! Estoque atual: $formattedNewQty ${targetProduct.unitSymbol}',
+              ? '+$formattedDelta ${targetProduct.unitSymbol} registrado! $balanceText'
+              : '-$formattedDelta ${targetProduct.unitSymbol} registrado! $balanceText',
           duration: const Duration(milliseconds: 2200),
         );
       }
@@ -298,11 +344,30 @@ class ProductCard extends StatelessWidget {
                 PopupMenuButton<String>(
                   icon: const Icon(Icons.more_vert, size: 20, color: AppColors.textSecondary),
                   padding: EdgeInsets.zero,
-                  onSelected: (val) {
+                  onSelected: (val) async {
                     if (val == 'edit') onEdit();
                     if (val == 'delete') onDelete();
                     if (val == 'move_category') onMoveMasterCategory?.call();
                     if (val == 'archive_toggle') onArchiveToggle?.call();
+                    if (val == 'transfer_categories') {
+                      ProductModel target = product;
+                      if (product.hasSeparateSectorStocks) {
+                        final picked = await DuplicateStockDialog.pickSectorStock(
+                          context,
+                          consolidatedProduct: product,
+                          actionTitle: 'Transferir categorias em qual setor?',
+                        );
+                        if (picked == null || !context.mounted) return;
+                        target = picked;
+                      }
+                      if (!context.mounted) return;
+                      await CategoryStockDialogs.showTransferDialog(
+                        context,
+                        product: target,
+                        categoryNameMap: categoryNameMap,
+                      );
+                      return;
+                    }
                     if (val == 'duplicate_stock') {
                       if (onDuplicateStock != null) {
                         onDuplicateStock!();
@@ -312,6 +377,20 @@ class ProductCard extends StatelessWidget {
                     }
                   },
                   itemBuilder: (context) => [
+                    if (product.categoryIds.length >= 2)
+                      const PopupMenuItem(
+                        value: 'transfer_categories',
+                        child: Row(
+                          children: [
+                            Icon(Icons.swap_horiz, size: 18, color: Color(0xFF7C3AED)),
+                            SizedBox(width: 8),
+                            Text(
+                              'Transferir entre categorias',
+                              style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF7C3AED)),
+                            ),
+                          ],
+                        ),
+                      ),
                     const PopupMenuItem(
                       value: 'duplicate_stock',
                       child: Row(
@@ -478,166 +557,306 @@ class ProductCard extends StatelessWidget {
               ),
             ],
 
+            // Detalhe de Estoque Dividido por Categoria (ex: Revisar: 500 un | PTH: 500 un)
+            if (product.hasCategorySplit) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: product.categoryIds.map((cid) {
+                  final cName = categoryNameMap?[cid] ??
+                      InventoryService.instance.getCategoryNameById(cid);
+                  final cQty = product.quantityForCategory(cid);
+                  final isFilteredCat = activeCategoryId != null && activeCategoryId == cid;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                    decoration: BoxDecoration(
+                      color: isFilteredCat
+                          ? const Color(0xFFEDE9FE)
+                          : const Color(0xFFF5F3FF),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: isFilteredCat
+                            ? const Color(0xFF7C3AED)
+                            : const Color(0xFFDDD6FE),
+                        width: isFilteredCat ? 1.4 : 1,
+                      ),
+                    ),
+                    child: Text(
+                      '$cName: ${ProductModel.formatQuantity(cQty, useThousandSeparator: true)} ${product.unitSymbol}',
+                      style: GoogleFonts.inter(
+                        fontSize: 10.5,
+                        fontWeight: isFilteredCat ? FontWeight.w800 : FontWeight.w700,
+                        color: const Color(0xFF6D28D9),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+
+            // Etiquetas clicáveis de Grupos de Placas / Itens (N:N)
+            Builder(
+              builder: (context) {
+                final groups = <ProductGroupModel>[];
+                final seenGroupIds = <String>{};
+                final sourceIds = product.hasSeparateSectorStocks
+                    ? product.splitStocks.map((s) => s.id)
+                    : [product.id];
+                for (final pid in sourceIds) {
+                  for (final g in InventoryService.instance.getGroupsForProduct(pid)) {
+                    if (seenGroupIds.add(g.id)) groups.add(g);
+                  }
+                }
+                if (groups.isEmpty) return const SizedBox.shrink();
+
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: groups.map((grp) {
+                      return InkWell(
+                        onTap: onOpenGroup != null ? () => onOpenGroup!(grp) : null,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                          decoration: BoxDecoration(
+                            color: grp.color.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: grp.color.withValues(alpha: 0.4)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.workspaces_outlined, size: 11, color: grp.color),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Grupo: ${grp.name}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: grp.color,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                );
+              },
+            ),
+
             const Divider(height: 16, color: AppColors.border),
 
             // Controles de Estoque Responsivos (com Wrap para evitar overflow em larguras compactas)
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 10,
-              runSpacing: 8,
-              children: [
-                // Saldo em Estoque
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+            Builder(
+              builder: (context) {
+                final bool showFilteredCatHighlight = product.hasCategorySplit &&
+                    activeCategoryId != null &&
+                    product.categoryIds.contains(activeCategoryId);
+                final double displayedQty = showFilteredCatHighlight
+                    ? product.quantityForCategory(activeCategoryId!)
+                    : product.quantity;
+                final String displayedLabel = showFilteredCatHighlight
+                    ? 'ESTOQUE EM ${(categoryNameMap?[activeCategoryId!] ?? InventoryService.instance.getCategoryNameById(activeCategoryId!)).toUpperCase()}'
+                    : (product.hasSeparateSectorStocks
+                        ? 'SOMA TOTAL DOS ESTOQUES'
+                        : 'ESTOQUE DISPONÍVEL');
+                final Color displayedColor = displayedQty <= 0
+                    ? AppColors.stockZero
+                    : statusColor;
+
+                return Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 8,
                   children: [
-                    Text(
-                      product.hasSeparateSectorStocks
-                          ? 'SOMA TOTAL DOS ESTOQUES'
-                          : 'ESTOQUE DISPONÍVEL',
-                      style: GoogleFonts.inter(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.8,
-                        color: AppColors.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Row(
+                    // Saldo em Estoque
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
                       children: [
                         Text(
-                          ProductModel.formatQuantity(product.quantity, useThousandSeparator: true),
+                          displayedLabel,
                           style: GoogleFonts.inter(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
-                            color: statusColor,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                            color: showFilteredCatHighlight
+                                ? const Color(0xFF6D28D9)
+                                : AppColors.textMuted,
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        Text(
-                          product.unitSymbol,
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textSecondary,
-                          ),
+                        const SizedBox(height: 2),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              ProductModel.formatQuantity(displayedQty, useThousandSeparator: true),
+                              style: GoogleFonts.inter(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                color: displayedColor,
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              product.unitSymbol,
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            if (showFilteredCatHighlight) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                '(Total geral: ${ProductModel.formatQuantity(product.quantity, useThousandSeparator: true)} ${product.unitSymbol})',
+                                style: GoogleFonts.inter(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ] else if (product.minQuantity > 0) ...[
+                              const SizedBox(width: 6),
+                              Text(
+                                '(Mín: ${ProductModel.formatQuantity(product.minQuantity)} ${product.unitSymbol})',
+                                style: GoogleFonts.inter(
+                                  fontSize: 11,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        if (product.minQuantity > 0) ...[
-                          const SizedBox(width: 6),
-                          Text(
-                            '(Mín: ${ProductModel.formatQuantity(product.minQuantity)} ${product.unitSymbol})',
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              color: AppColors.textMuted,
+                      ],
+                    ),
+
+                    // Controles Rápidos: [-1] | [Pegar no Carrinho] | [+1]
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Botão Instantâneo -1
+                        InkWell(
+                          onTap: product.quantity > 0
+                              ? () => _quickChangeStock(context, -1)
+                              : null,
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: product.quantity > 0
+                                  ? Colors.grey.shade100
+                                  : Colors.grey.shade200,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: Icon(
+                              Icons.remove,
+                              size: 18,
+                              color: product.quantity > 0
+                                  ? AppColors.textPrimary
+                                  : AppColors.textMuted,
                             ),
                           ),
-                        ],
+                        ),
+                        const SizedBox(width: 6),
+
+                        // Botão "Pegar / Movimentar" -> Abre diálogo para colocar no Carrinho
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primaryContainer,
+                            foregroundColor: AppColors.primaryDark,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: const Size(0, 36),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              side: const BorderSide(color: AppColors.primaryLight),
+                            ),
+                          ),
+                          onPressed: () async {
+                            ProductModel targetProduct = product;
+                            if (product.hasSeparateSectorStocks) {
+                              final picked = await DuplicateStockDialog.pickSectorStock(
+                                context,
+                                consolidatedProduct: product,
+                                actionTitle: 'Movimentar estoque de qual setor?',
+                              );
+                              if (picked == null || !context.mounted) return;
+                              targetProduct = picked;
+                            }
+                            targetProduct =
+                                InventoryService.instance.getProductById(targetProduct.id) ??
+                                    targetProduct;
+                            String? pickedCatId;
+                            String? pickedCatName;
+                            if (targetProduct.hasCategorySplit) {
+                              final pickedCat = await CategoryStockDialogs.pickCategory(
+                                context,
+                                product: targetProduct,
+                                categoryNameMap: categoryNameMap,
+                                preferredCategoryId: activeCategoryId,
+                                actionTitle: 'Movimentar qual categoria no carrinho?',
+                              );
+                              if (pickedCat == null || !context.mounted) return;
+                              pickedCatId = pickedCat.categoryId;
+                              pickedCatName = pickedCat.categoryName;
+                            }
+                            if (!context.mounted) return;
+                            showDialog(
+                              context: context,
+                              builder: (_) => AddToCartDialog(
+                                product: targetProduct,
+                                onOpenCart: onOpenCart,
+                                categoryId: pickedCatId,
+                                categoryName: pickedCatName,
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.add_shopping_cart, size: 15),
+                          label: Text(
+                            'Pegar...',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+
+                        // Botão Instantâneo +1
+                        InkWell(
+                          onTap: () => _quickChangeStock(context, 1),
+                          borderRadius: BorderRadius.circular(8),
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryContainer,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColors.primaryLight),
+                            ),
+                            child: const Icon(
+                              Icons.add,
+                              size: 18,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ],
-                ),
-
-                // Controles Rápidos: [-1] | [Pegar no Carrinho] | [+1]
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Botão Instantâneo -1 (com PIN)
-                    InkWell(
-                      onTap: product.quantity > 0
-                          ? () => _quickChangeStock(context, -1)
-                          : null,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: product.quantity > 0
-                              ? Colors.grey.shade100
-                              : Colors.grey.shade200,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: AppColors.border),
-                        ),
-                        child: Icon(
-                          Icons.remove,
-                          size: 18,
-                          color: product.quantity > 0
-                              ? AppColors.textPrimary
-                              : AppColors.textMuted,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-
-                    // Botão "Pegar / Movimentar" -> Abre diálogo para colocar no Carrinho
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primaryContainer,
-                        foregroundColor: AppColors.primaryDark,
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        minimumSize: const Size(0, 36),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          side: const BorderSide(color: AppColors.primaryLight),
-                        ),
-                      ),
-                      onPressed: () async {
-                        ProductModel targetProduct = product;
-                        if (product.hasSeparateSectorStocks) {
-                          final picked = await DuplicateStockDialog.pickSectorStock(
-                            context,
-                            consolidatedProduct: product,
-                            actionTitle: 'Movimentar estoque de qual setor?',
-                          );
-                          if (picked == null || !context.mounted) return;
-                          targetProduct = picked;
-                        }
-                        if (!context.mounted) return;
-                        showDialog(
-                          context: context,
-                          builder: (_) => AddToCartDialog(
-                            product: targetProduct,
-                            onOpenCart: onOpenCart,
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.add_shopping_cart, size: 15),
-                      label: Text(
-                        'Pegar...',
-                        style: GoogleFonts.inter(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-
-                    // Botão Instantâneo +1 (com PIN)
-                    InkWell(
-                      onTap: () => _quickChangeStock(context, 1),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 36,
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryContainer,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: AppColors.primaryLight),
-                        ),
-                        child: const Icon(
-                          Icons.add,
-                          size: 18,
-                          color: AppColors.primary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                );
+              },
             ),
           ],
         ),

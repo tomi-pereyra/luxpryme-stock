@@ -1618,4 +1618,200 @@ void main() {
       expect(uncategorized.map((p) => p.id), equals(['r4']));
     });
   });
+
+  group('Grupos de Placas (N:N com PCIs Compartilhadas) & Divisão por Categoria', () {
+    test('Grupos N:N consolidam estados da mesma placa e compartilham PCI sem duplicar saldo', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      const pciShared = ProductModel(
+        id: 'prod-pci-shared-1',
+        name: 'PCI Virgem Slim REV02',
+        internalCode: 'PCI-02',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat_pcb'],
+        quantity: 200,
+      );
+      const slim300Smd = ProductModel(
+        id: 'prod-slim300-smd',
+        name: 'Placa Slim 300 - Só SMD',
+        internalCode: 'S300-SMD',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat_smd'],
+        quantity: 80,
+      );
+      const slim300Rev = ProductModel(
+        id: 'prod-slim300-rev',
+        name: 'Placa Slim 300 - Revisão',
+        internalCode: 'S300-REV',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat_rev'],
+        quantity: 20,
+      );
+      const slim500Smd = ProductModel(
+        id: 'prod-slim500-smd',
+        name: 'Placa Slim 500 - Só SMD',
+        internalCode: 'S500-SMD',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat_smd'],
+        quantity: 60,
+      );
+
+      await service.createProduct(pciShared);
+      await service.createProduct(slim300Smd);
+      await service.createProduct(slim300Rev);
+      await service.createProduct(slim500Smd);
+
+      final g300 = await service.createProductGroup(
+        name: 'Placa Slim 300 Teste',
+        masterCategory: 'eletronica',
+        initialItems: [
+          (productId: pciShared.id, stageLabel: 'PCI Virgem'),
+          (productId: slim300Smd.id, stageLabel: 'Só SMD'),
+          (productId: slim300Rev.id, stageLabel: 'Revisão'),
+        ],
+      );
+      final g500 = await service.createProductGroup(
+        name: 'Placa Slim 500 Teste',
+        masterCategory: 'eletronica',
+        initialItems: [
+          (productId: pciShared.id, stageLabel: 'PCI Virgem'),
+          (productId: slim500Smd.id, stageLabel: 'Só SMD'),
+        ],
+      );
+
+      expect(service.computeGroupTotalQuantity(g300.id), equals(300));
+      expect(service.computeGroupTotalQuantity(g500.id), equals(260));
+
+      final sharedWith300 = service.getSharedGroupsForProduct(
+        pciShared.id,
+        excludeGroupId: g300.id,
+      );
+      expect(sharedWith300.map((g) => g.id), contains(g500.id));
+
+      // Baixa na PCI compartilhada reflete automaticamente nos dois grupos
+      await service.quickAdjustUnit(product: pciShared, delta: -10);
+      expect(service.computeGroupTotalQuantity(g300.id), equals(290));
+      expect(service.computeGroupTotalQuantity(g500.id), equals(250));
+
+      // Excluir grupo não apaga os produtos do estoque
+      await service.deleteProductGroup(g500.id);
+      expect(service.getProductById(pciShared.id), isNotNull);
+      expect(service.getProductById(slim500Smd.id), isNotNull);
+      await service.deleteProductGroup(g300.id);
+    });
+
+    test('Estoque dividido por categoria: ajuste +/-, transferência (PIN > 1), carrinho e relatório filtrado', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      const splitProduct = ProductModel(
+        id: 'prod-cat-split-1',
+        name: 'Placa Controladora Multi-Categoria',
+        internalCode: 'SPLIT-1000',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat_revisar', 'cat_pth'],
+        categoryQuantities: {'cat_revisar': 500, 'cat_pth': 500},
+        quantity: 1000,
+      );
+      await service.createProduct(splitProduct);
+
+      expect(splitProduct.hasCategorySplit, isTrue);
+      expect(splitProduct.quantityForCategory('cat_revisar'), equals(500));
+      expect(
+        SectorReportDialog.effectiveReportQuantity(splitProduct, {'cat_revisar'}),
+        equals(500),
+      );
+      expect(
+        SectorReportDialog.effectiveReportQuantity(splitProduct, {}),
+        equals(1000),
+      );
+
+      // Ajuste sem informar categoria deve falhar quando item tem divisão
+      expect(
+        () => service.quickAdjustUnit(product: splitProduct, delta: -1),
+        throwsException,
+      );
+
+      // Ajuste -1 na categoria 'cat_revisar' (sem PIN)
+      final afterQuick = await service.quickAdjustUnit(
+        product: splitProduct,
+        delta: -1,
+        categoryId: 'cat_revisar',
+        categoryName: 'Revisar',
+      );
+      expect(afterQuick, equals(999));
+      expect(service.getProductById(splitProduct.id)!.quantityForCategory('cat_revisar'), equals(499));
+      expect(service.getProductById(splitProduct.id)!.quantityForCategory('cat_pth'), equals(500));
+
+      // Transferência de 1 un: direta SEM PIN
+      final afterSmallTransfer = await service.transferBetweenCategories(
+        productId: splitProduct.id,
+        fromCategoryId: 'cat_revisar',
+        toCategoryId: 'cat_pth',
+        amount: 1,
+      );
+      expect(afterSmallTransfer.quantity, equals(999));
+      expect(afterSmallTransfer.quantityForCategory('cat_revisar'), equals(498));
+      expect(afterSmallTransfer.quantityForCategory('cat_pth'), equals(501));
+
+      // Transferência grande (> 1) sem PIN deve ser rejeitada
+      expect(
+        () => service.transferBetweenCategories(
+          productId: splitProduct.id,
+          fromCategoryId: 'cat_revisar',
+          toCategoryId: 'cat_pth',
+          amount: 50,
+        ),
+        throwsException,
+      );
+
+      // Transferência grande (> 1) com PIN válido funciona e preserva total
+      final afterLargeTransfer = await service.transferBetweenCategories(
+        productId: splitProduct.id,
+        fromCategoryId: 'cat_revisar',
+        toCategoryId: 'cat_pth',
+        amount: 50,
+        pin: '2026',
+      );
+      expect(afterLargeTransfer.quantity, equals(999));
+      expect(afterLargeTransfer.quantityForCategory('cat_revisar'), equals(448));
+      expect(afterLargeTransfer.quantityForCategory('cat_pth'), equals(551));
+
+      // Checkout no carrinho descontando apenas de 'cat_revisar'
+      await service.checkoutCart(
+        cartItems: [
+          CartItemModel(
+            product: afterLargeTransfer,
+            quantity: 48,
+            isWithdrawal: true,
+            categoryId: 'cat_revisar',
+            categoryName: 'Revisar',
+          ),
+        ],
+        pin: '2026',
+      );
+      final finalProd = service.getProductById(splitProduct.id)!;
+      expect(finalProd.quantityForCategory('cat_revisar'), equals(400));
+      expect(finalProd.quantityForCategory('cat_pth'), equals(551));
+      expect(finalProd.quantity, equals(951));
+
+      // Não permite retirar mais do que o saldo da categoria específica
+      expect(
+        () => service.checkoutCart(
+          cartItems: [
+            CartItemModel(
+              product: finalProd,
+              quantity: 450, // > 400 em cat_revisar, mesmo sendo < 951 total
+              isWithdrawal: true,
+              categoryId: 'cat_revisar',
+              categoryName: 'Revisar',
+            ),
+          ],
+          pin: '2026',
+        ),
+        throwsException,
+      );
+    });
+  });
 }

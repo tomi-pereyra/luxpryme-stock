@@ -9,11 +9,15 @@ import '../../../data/services/cart_service.dart';
 class AddToCartDialog extends StatefulWidget {
   final ProductModel product;
   final VoidCallback? onOpenCart;
+  final String? categoryId;
+  final String? categoryName;
 
   const AddToCartDialog({
     super.key,
     required this.product,
     this.onOpenCart,
+    this.categoryId,
+    this.categoryName,
   });
 
   @override
@@ -24,6 +28,15 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
   late final TextEditingController _qtyController;
   bool _isWithdrawal = true; // Padrão: Retirar do estoque
   String? _errorMessage;
+
+  double get _availableStock {
+    if (widget.categoryId != null &&
+        widget.categoryId!.isNotEmpty &&
+        widget.product.hasCategorySplit) {
+      return widget.product.quantityForCategory(widget.categoryId!);
+    }
+    return widget.product.quantity;
+  }
 
   @override
   void initState() {
@@ -49,11 +62,12 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
       return;
     }
 
-    if (_isWithdrawal && qty > widget.product.quantity) {
+    if (_isWithdrawal && qty > _availableStock) {
       final u = widget.product.unitSymbol;
+      final catScope = widget.categoryName != null ? ' em "${widget.categoryName}"' : '';
       setState(() {
         _errorMessage =
-            'Atenção: O estoque atual é de ${ProductModel.formatQuantity(widget.product.quantity)} $u. Você não pode retirar ${ProductModel.formatQuantity(qty)} $u.';
+            'Atenção: O estoque atual$catScope é de ${ProductModel.formatQuantity(_availableStock)} $u. Você não pode retirar ${ProductModel.formatQuantity(qty)} $u.';
       });
       return;
     }
@@ -62,16 +76,19 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
       product: widget.product,
       quantity: qty,
       isWithdrawal: _isWithdrawal,
+      categoryId: widget.categoryId,
+      categoryName: widget.categoryName,
     );
 
     Navigator.of(context).pop();
 
     final formattedQty = ProductModel.formatQuantity(qty);
+    final catTag = widget.categoryName != null ? ' [${widget.categoryName}]' : '';
     AppSnackBar.show(
       context,
       backgroundColor: AppColors.primaryDark,
       icon: Icons.shopping_cart_outlined,
-      message: '$formattedQty ${widget.product.unitSymbol} de "${widget.product.name}" adicionado ao carrinho.',
+      message: '$formattedQty ${widget.product.unitSymbol} de "${widget.product.name}"$catTag adicionado ao carrinho.',
       duration: const Duration(milliseconds: 2800),
       action: widget.onOpenCart != null
           ? SnackBarAction(
@@ -136,16 +153,20 @@ class _AddToCartDialogState extends State<AddToCartDialog> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Estoque Disponível:',
-                    style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary),
+                  Expanded(
+                    child: Text(
+                      widget.categoryName != null
+                          ? 'Estoque em ${widget.categoryName}:'
+                          : 'Estoque Disponível:',
+                      style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary),
+                    ),
                   ),
                   Text(
-                    '${ProductModel.formatQuantity(widget.product.quantity)} ${widget.product.unitSymbol}',
+                    '${ProductModel.formatQuantity(_availableStock)} ${widget.product.unitSymbol}',
                     style: GoogleFonts.inter(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
-                      color: widget.product.quantity <= 0
+                      color: _availableStock <= 0
                           ? AppColors.stockZero
                           : AppColors.stockNormal,
                     ),

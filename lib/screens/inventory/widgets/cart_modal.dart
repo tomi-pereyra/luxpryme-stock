@@ -335,10 +335,17 @@ class _CartModalState extends State<CartModal> {
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                         Text(
-                                          'Estoque atual: ${ProductModel.formatQuantity(item.product.quantity)} ${item.product.unitSymbol}',
+                                          item.categoryName != null
+                                              ? 'Categoria: ${item.categoryName} • Disp.: ${ProductModel.formatQuantity(item.availableStock)} ${item.product.unitSymbol}'
+                                              : 'Estoque atual: ${ProductModel.formatQuantity(item.availableStock)} ${item.product.unitSymbol}',
                                           style: GoogleFonts.inter(
                                             fontSize: 11,
-                                            color: AppColors.textSecondary,
+                                            color: item.categoryName != null
+                                                ? AppColors.primaryDark
+                                                : AppColors.textSecondary,
+                                            fontWeight: item.categoryName != null
+                                                ? FontWeight.w600
+                                                : FontWeight.normal,
                                           ),
                                         ),
                                       ],
@@ -366,7 +373,7 @@ class _CartModalState extends State<CartModal> {
                                         icon: const Icon(Icons.add_circle_outline, size: 20),
                                         onPressed: () {
                                           if (isWithdraw &&
-                                              item.quantity + 1 > item.product.quantity) {
+                                              item.quantity + 1 > item.availableStock) {
                                             AppSnackBar.show(
                                               context,
                                               backgroundColor: AppColors.stockZero,

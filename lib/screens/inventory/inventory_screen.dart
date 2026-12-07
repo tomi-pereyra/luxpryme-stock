@@ -10,6 +10,7 @@ import '../../core/widgets/lux_logo.dart';
 import '../../core/widgets/responsive_card_grid.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/master_category_model.dart';
+import '../../data/models/product_group_model.dart';
 import '../../data/models/product_model.dart';
 import '../../data/models/stock_conflict_model.dart';
 import '../../data/services/cart_service.dart';
@@ -17,6 +18,7 @@ import '../../data/services/inventory_service.dart';
 import '../admin/admin_panel_screen.dart';
 import '../history/history_screen.dart';
 import 'archived_products_screen.dart';
+import 'groups_screen.dart';
 import 'widgets/cart_modal.dart';
 import 'widgets/categories_manage_dialog.dart';
 import 'widgets/master_categories_manage_dialog.dart';
@@ -71,6 +73,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   late final Stream<List<MasterCategoryModel>> _masterCategoriesStream;
   late final Stream<List<StockConflictModel>> _conflictsStream;
   late final Stream<List<ProductModel>> _trashStream;
+  late final Stream<List<ProductGroupItemModel>> _groupItemsStream;
 
   // Cache / Memoização de processamento dos 5.400+ produtos (0ms em rebuilds sem mudança de filtro/dados)
   List<ProductModel>? _memoAllStreamProducts;
@@ -99,7 +102,19 @@ class _InventoryScreenState extends State<InventoryScreen> {
     _masterCategoriesStream = InventoryService.instance.streamMasterCategories();
     _conflictsStream = InventoryService.instance.streamStockConflicts();
     _trashStream = InventoryService.instance.streamTrashProducts();
+    _groupItemsStream = InventoryService.instance.streamProductGroupItems();
     _searchController.addListener(_onSearchChanged);
+  }
+
+  void _openGroupsScreen({String? initialGroupId}) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => GroupsScreen(
+          initialGroupId: initialGroupId,
+          initialSectorId: _selectedMasterCategory,
+        ),
+      ),
+    );
   }
 
   void _onSearchChanged() {
@@ -1595,6 +1610,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     ),
 
                     if (!isMobile) ...[
+                      // Botão Grupos de Placas / Itens (N:N)
+                      IconButton(
+                        icon: const Icon(Icons.workspaces_outlined),
+                        tooltip: 'Grupos de Placas / Itens (Consolidar Estados e PCIs)',
+                        onPressed: () => _openGroupsScreen(),
+                      ),
+
                       // Botão Relatório de Setor
                       IconButton(
                         icon: const Icon(Icons.assessment_outlined),
@@ -1727,7 +1749,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         icon: const Icon(Icons.more_vert),
                         tooltip: 'Mais opções',
                         onSelected: (val) {
-                          if (val == 'report') {
+                          if (val == 'groups') {
+                            _openGroupsScreen();
+                          } else if (val == 'report') {
                             SectorReportDialog.show(
                               context,
                               initialSectorId: _selectedMasterCategory,
@@ -1756,6 +1780,16 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         itemBuilder: (context) {
                           final trashCount = InventoryService.instance.currentTrashProducts.length;
                           return [
+                            const PopupMenuItem(
+                              value: 'groups',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.workspaces_outlined, size: 18, color: AppColors.primary),
+                                  SizedBox(width: 10),
+                                  Text('Grupos de Placas'),
+                                ],
+                              ),
+                            ),
                             const PopupMenuItem(
                               value: 'report',
                               child: Row(
@@ -2312,28 +2346,35 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               ),
                             ),
                           )
-                        : ResponsiveCardGrid(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
-                            maxCrossAxisExtent: 460,
-                            crossAxisSpacing: 14,
-                            mainAxisSpacing: 14,
-                            itemCount: filteredProducts.length,
-                            itemBuilder: (context, index) {
-                              final product = filteredProducts[index];
-                              return ProductCard(
-                                product: product,
-                                categoryNameMap: categoryMap,
-                                onEdit: () => _openEditProductDialog(
-                                    product, categories),
-                                onDelete: () =>
-                                    _handleDeleteProduct(product),
-                                onOpenCart: _openCartModal,
-                                onMoveMasterCategory: () =>
-                                    _openMoveMasterCategoryDialog(product),
-                                onArchiveToggle: () =>
-                                    _handleArchiveProduct(product),
-                              );
-                            },
+                        : StreamBuilder<List<ProductGroupItemModel>>(
+                            stream: _groupItemsStream,
+                            initialData: InventoryService.instance.currentProductGroupItems,
+                            builder: (context, _) => ResponsiveCardGrid(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
+                              maxCrossAxisExtent: 460,
+                              crossAxisSpacing: 14,
+                              mainAxisSpacing: 14,
+                              itemCount: filteredProducts.length,
+                              itemBuilder: (context, index) {
+                                final product = filteredProducts[index];
+                                return ProductCard(
+                                  product: product,
+                                  categoryNameMap: categoryMap,
+                                  activeCategoryId: _selectedCategoryId,
+                                  onEdit: () => _openEditProductDialog(
+                                      product, categories),
+                                  onDelete: () =>
+                                      _handleDeleteProduct(product),
+                                  onOpenCart: _openCartModal,
+                                  onMoveMasterCategory: () =>
+                                      _openMoveMasterCategoryDialog(product),
+                                  onArchiveToggle: () =>
+                                      _handleArchiveProduct(product),
+                                  onOpenGroup: (grp) =>
+                                      _openGroupsScreen(initialGroupId: grp.id),
+                                );
+                              },
+                            ),
                           ),
                       ),
               ),
