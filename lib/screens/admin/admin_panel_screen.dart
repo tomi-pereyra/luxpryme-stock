@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/widgets/app_snackbar.dart';
 import '../../data/models/master_category_model.dart';
 import '../../data/models/operator_pin_model.dart';
 import '../../data/services/inventory_service.dart';
@@ -17,10 +18,88 @@ class AdminPanelScreen extends StatefulWidget {
 class _AdminPanelScreenState extends State<AdminPanelScreen> {
   final _nameController = TextEditingController();
   final _pinController = TextEditingController();
-  String _selectedMasterCategory = 'eletronica';
+  final Set<String> _selectedMasterCategories = {'eletronica'};
 
   bool _isCreating = false;
   String? _errorMessage;
+
+  void _toggleSectorSelection(Set<String> targetSet, String sectorId, bool selected) {
+    final lower = sectorId.trim().toLowerCase();
+    if (lower == 'todas') {
+      if (selected) {
+        targetSet
+          ..clear()
+          ..add('todas');
+      }
+      return;
+    }
+
+    if (selected) {
+      targetSet.remove('todas');
+      targetSet.add(lower);
+    } else {
+      if (targetSet.length > 1) {
+        targetSet.remove(lower);
+      }
+    }
+  }
+
+  Widget _buildSectorSelector({
+    required Set<String> selectedSectors,
+    required List<MasterCategoryModel> masterCats,
+    required bool isMobile,
+    required void Function(String sectorId, bool selected) onToggle,
+  }) {
+    final isMasterSelected = selectedSectors.contains('todas');
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        FilterChip(
+          avatar: Icon(
+            Icons.stars,
+            size: 16,
+            color: isMasterSelected ? const Color(0xFF7C3AED) : AppColors.textSecondary,
+          ),
+          label: Text(
+            isMobile ? 'Mestre (Todos)' : 'Mestre (Acesso a Todos os Setores)',
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              fontWeight: isMasterSelected ? FontWeight.w700 : FontWeight.w500,
+              color: isMasterSelected ? const Color(0xFF7C3AED) : AppColors.textPrimary,
+            ),
+          ),
+          selected: isMasterSelected,
+          selectedColor: const Color(0xFFEDE9FE),
+          checkmarkColor: const Color(0xFF7C3AED),
+          onSelected: (val) => onToggle('todas', val),
+        ),
+        ...masterCats.map((mc) {
+          final lowerId = mc.id.toLowerCase();
+          final isSelected = !isMasterSelected && selectedSectors.contains(lowerId);
+          return FilterChip(
+            avatar: Icon(
+              mc.icon,
+              size: 16,
+              color: isSelected ? mc.color : AppColors.textSecondary,
+            ),
+            label: Text(
+              mc.name,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected ? mc.color : AppColors.textPrimary,
+              ),
+            ),
+            selected: isSelected,
+            selectedColor: mc.color.withValues(alpha: 0.15),
+            checkmarkColor: mc.color,
+            onSelected: (val) => onToggle(lowerId, val),
+          );
+        }),
+      ],
+    );
+  }
 
   @override
   void dispose() {
@@ -46,6 +125,10 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
       setState(() => _errorMessage = 'O PIN deve conter exatamente 4 dígitos numéricos.');
       return;
     }
+    if (_selectedMasterCategories.isEmpty) {
+      setState(() => _errorMessage = 'Selecione pelo menos um setor autorizado ou o perfil Mestre.');
+      return;
+    }
 
     setState(() {
       _isCreating = true;
@@ -56,19 +139,15 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
       await InventoryService.instance.createOperatorPin(
         name: name,
         pin: pin,
-        masterCategory: _selectedMasterCategory,
+        masterCategories: _selectedMasterCategories.toList(),
       );
       _nameController.clear();
       _pinController.clear();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text(
-              'PIN para "$name" cadastrado com sucesso!',
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600),
-            ),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          message: 'PIN para "$name" cadastrado com sucesso!',
         );
       }
     } catch (e) {
@@ -84,11 +163,10 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
   Future<void> _openEditPinDialog(OperatorPinModel pinModel) async {
     if (!InventoryService.instance.isAdminUser) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: AppColors.stockZero,
-          content: Text('Acesso negado: Apenas tomibr20@gmail.com pode editar funcionários e PINs.'),
-        ),
+      AppSnackBar.show(
+        context,
+        backgroundColor: AppColors.stockZero,
+        message: 'Acesso negado: Apenas tomibr20@gmail.com pode editar funcionários e PINs.',
       );
       return;
     }
@@ -96,7 +174,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     final messenger = ScaffoldMessenger.of(context);
     final editNameCtrl = TextEditingController(text: pinModel.name);
     final editPinCtrl = TextEditingController(text: pinModel.pin);
-    String editSector = pinModel.masterCategory;
+    final Set<String> editSectors = pinModel.masterCategories.toSet();
     String? dialogError;
 
     await showDialog<void>(
@@ -168,36 +246,19 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      'Setor Autorizado:',
+                      'Setores Autorizados (marque um ou mais, ou Mestre):',
                       style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ChoiceChip(
-                          avatar: const Icon(Icons.stars, size: 16, color: Color(0xFF7C3AED)),
-                          label: const Text('Mestre (Todos os Setores)'),
-                          selected: editSector == 'todas',
-                          selectedColor: const Color(0xFFEDE9FE),
-                          onSelected: (val) {
-                            if (val) setDialogState(() => editSector = 'todas');
-                          },
-                        ),
-                        ...masterCats.map((mc) {
-                          final isSel = editSector.toLowerCase() == mc.id.toLowerCase();
-                          return ChoiceChip(
-                            avatar: Icon(mc.icon, size: 16, color: isSel ? mc.color : AppColors.textSecondary),
-                            label: Text(mc.name),
-                            selected: isSel,
-                            selectedColor: mc.color.withValues(alpha: 0.15),
-                            onSelected: (val) {
-                              if (val) setDialogState(() => editSector = mc.id);
-                            },
-                          );
-                        }),
-                      ],
+                    _buildSectorSelector(
+                      selectedSectors: editSectors,
+                      masterCats: masterCats,
+                      isMobile: MediaQuery.of(context).size.width < 600,
+                      onToggle: (sectorId, selected) {
+                        setDialogState(() {
+                          _toggleSectorSelection(editSectors, sectorId, selected);
+                        });
+                      },
                     ),
                   ],
                 ),
@@ -217,14 +278,13 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                       id: pinModel.id,
                       name: editNameCtrl.text,
                       pin: editPinCtrl.text,
-                      masterCategory: editSector,
+                      masterCategories: editSectors.toList(),
                     );
                     if (ctx.mounted) Navigator.pop(ctx);
-                    messenger.showSnackBar(
-                      SnackBar(
-                        backgroundColor: AppColors.stockNormal,
-                        content: Text('Funcionário "${updated.name}" atualizado com sucesso!'),
-                      ),
+                    AppSnackBar.showWithMessenger(
+                      messenger,
+                      backgroundColor: AppColors.stockNormal,
+                      message: 'Funcionário "${updated.name}" atualizado com sucesso!',
                     );
                   } catch (e) {
                     setDialogState(() {
@@ -242,11 +302,10 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
 
   Future<void> _handleDeletePin(OperatorPinModel pinModel) async {
     if (!InventoryService.instance.isAdminUser) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: AppColors.stockZero,
-          content: Text('Acesso negado: Apenas tomibr20@gmail.com pode revogar PINs.'),
-        ),
+      AppSnackBar.show(
+        context,
+        backgroundColor: AppColors.stockZero,
+        message: 'Acesso negado: Apenas tomibr20@gmail.com pode revogar PINs.',
       );
       return;
     }
@@ -277,20 +336,18 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
     try {
       await InventoryService.instance.deleteOperatorPin(pinModel.id);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockNormal,
-            content: Text('PIN de "${pinModel.name}" excluído.'),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockNormal,
+          message: 'PIN de "${pinModel.name}" excluído.',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.stockZero,
-            content: Text(e.toString().replaceAll('Exception: ', '')),
-          ),
+        AppSnackBar.show(
+          context,
+          backgroundColor: AppColors.stockZero,
+          message: e.toString().replaceAll('Exception: ', ''),
         );
       }
     }
@@ -603,7 +660,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                       ),
                       const SizedBox(height: 14),
                       Text(
-                        'Autorização por Setor:',
+                        'Autorização por Setor (selecione um ou mais setores, ou Mestre):',
                         style: GoogleFonts.inter(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -616,35 +673,15 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                         builder: (context, snapshot) {
                           final masterCats = snapshot.data ?? InventoryService.instance.masterCategories;
 
-                          return Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              ChoiceChip(
-                                avatar: const Icon(Icons.stars, size: 16, color: Color(0xFF7C3AED)),
-                                label: Text(
-                                  isMobile ? 'Mestre (Todos)' : 'Mestre (Acesso a Todos os Setores)',
-                                  style: GoogleFonts.inter(fontSize: 12),
-                                ),
-                                selected: _selectedMasterCategory == 'todas',
-                                selectedColor: const Color(0xFFEDE9FE),
-                                onSelected: (val) {
-                                  if (val) setState(() => _selectedMasterCategory = 'todas');
-                                },
-                              ),
-                              ...masterCats.map((mc) {
-                                final isSelected = _selectedMasterCategory == mc.id;
-                                return ChoiceChip(
-                                  avatar: Icon(mc.icon, size: 16, color: isSelected ? mc.color : AppColors.textSecondary),
-                                  label: Text(mc.name, style: GoogleFonts.inter(fontSize: 12)),
-                                  selected: isSelected,
-                                  selectedColor: mc.color.withValues(alpha: 0.15),
-                                  onSelected: (val) {
-                                    if (val) setState(() => _selectedMasterCategory = mc.id);
-                                  },
-                                );
-                              }),
-                            ],
+                          return _buildSectorSelector(
+                            selectedSectors: _selectedMasterCategories,
+                            masterCats: masterCats,
+                            isMobile: isMobile,
+                            onToggle: (sectorId, selected) {
+                              setState(() {
+                                _toggleSectorSelection(_selectedMasterCategories, sectorId, selected);
+                              });
+                            },
                           );
                         },
                       ),
@@ -722,22 +759,77 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                 const Divider(height: 1, color: AppColors.border),
                             itemBuilder: (context, index) {
                               final p = pins[index];
-                              Color badgeColor;
-                              Color badgeBg;
+                              final sectors = p.masterCategories;
+                              final allMasterCats = InventoryService.instance.masterCategories;
+
+                              Color avatarColor;
+                              Color avatarBg;
                               if (p.isMasterPin) {
-                                badgeColor = const Color(0xFF7C3AED);
-                                badgeBg = const Color(0xFFEDE9FE);
-                              } else {
-                                final mc = InventoryService.instance.masterCategories.firstWhere(
-                                  (m) => m.id.toLowerCase() == p.masterCategory.toLowerCase(),
+                                avatarColor = const Color(0xFF7C3AED);
+                                avatarBg = const Color(0xFFEDE9FE);
+                              } else if (sectors.length == 1) {
+                                final mc = allMasterCats.firstWhere(
+                                  (m) => m.id.toLowerCase() == sectors.first,
                                   orElse: () => MasterCategoryModel(
-                                    id: p.masterCategory,
-                                    name: p.masterCategoryLabel,
+                                    id: sectors.first,
+                                    name: OperatorPinModel.resolveSectorLabel(sectors.first),
                                   ),
                                 );
-                                badgeColor = mc.color;
-                                badgeBg = mc.color.withValues(alpha: 0.12);
+                                avatarColor = mc.color;
+                                avatarBg = mc.color.withValues(alpha: 0.12);
+                              } else {
+                                avatarColor = AppColors.primary;
+                                avatarBg = AppColors.primaryContainer;
                               }
+
+                              final sectorBadges = p.isMasterPin
+                                  ? [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFEDE9FE),
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(
+                                              color: const Color(0xFF7C3AED).withValues(alpha: 0.3)),
+                                        ),
+                                        child: Text(
+                                          p.masterCategoryLabel,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: const Color(0xFF7C3AED),
+                                          ),
+                                        ),
+                                      ),
+                                    ]
+                                  : sectors.map((sectorId) {
+                                      final mc = allMasterCats.firstWhere(
+                                        (m) => m.id.toLowerCase() == sectorId,
+                                        orElse: () => MasterCategoryModel(
+                                          id: sectorId,
+                                          name: OperatorPinModel.resolveSectorLabel(sectorId),
+                                        ),
+                                      );
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: mc.color.withValues(alpha: 0.12),
+                                          borderRadius: BorderRadius.circular(6),
+                                          border: Border.all(
+                                              color: mc.color.withValues(alpha: 0.3)),
+                                        ),
+                                        child: Text(
+                                          mc.name,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: mc.color,
+                                          ),
+                                        ),
+                                      );
+                                    }).toList();
 
                               return Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 10),
@@ -746,8 +838,8 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                   children: [
                                     CircleAvatar(
                                       radius: 18,
-                                      backgroundColor: badgeBg,
-                                      child: Icon(Icons.vpn_key, size: 17, color: badgeColor),
+                                      backgroundColor: avatarBg,
+                                      child: Icon(Icons.vpn_key, size: 17, color: avatarColor),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(
@@ -755,7 +847,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
                                           Wrap(
-                                            spacing: 8,
+                                            spacing: 6,
                                             runSpacing: 4,
                                             crossAxisAlignment: WrapCrossAlignment.center,
                                             children: [
@@ -766,24 +858,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                                   fontWeight: FontWeight.w700,
                                                 ),
                                               ),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(
-                                                    horizontal: 7, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: badgeBg,
-                                                  borderRadius: BorderRadius.circular(6),
-                                                  border: Border.all(
-                                                      color: badgeColor.withValues(alpha: 0.3)),
-                                                ),
-                                                child: Text(
-                                                  p.masterCategoryLabel,
-                                                  style: GoogleFonts.inter(
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: badgeColor,
-                                                  ),
-                                                ),
-                                              ),
+                                              ...sectorBadges,
                                             ],
                                           ),
                                           const SizedBox(height: 4),
@@ -806,7 +881,7 @@ class _AdminPanelScreenState extends State<AdminPanelScreen> {
                                           constraints: const BoxConstraints(),
                                           icon: const Icon(Icons.edit_outlined,
                                               size: 20, color: AppColors.primary),
-                                          tooltip: 'Editar nome, PIN ou setor',
+                                          tooltip: 'Editar nome, PIN ou setores',
                                           onPressed: () => _openEditPinDialog(p),
                                         ),
                                         const SizedBox(width: 4),

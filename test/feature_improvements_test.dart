@@ -2093,4 +2093,124 @@ void main() {
       expect(service.getProductById(fio.id)!.quantity, equals(20));
     });
   });
+
+  group('PINs com múltiplos setores autorizados', () {
+    test('OperatorPinModel suporta múltiplos setores, normalização, label e canModify', () {
+      const prodElet = ProductModel(
+        id: 'mp-1',
+        name: 'Placa SMD',
+        internalCode: 'MP-1',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 10,
+      );
+      const prodProd = ProductModel(
+        id: 'mp-2',
+        name: 'Gabinete Final',
+        internalCode: 'MP-2',
+        masterCategories: ['producao'],
+        categoryIds: [],
+        quantity: 10,
+      );
+      const prodOutros = ProductModel(
+        id: 'mp-3',
+        name: 'Fita Isolante',
+        internalCode: 'MP-3',
+        masterCategories: ['outros'],
+        categoryIds: [],
+        quantity: 10,
+      );
+
+      final multiPin = OperatorPinModel.fromMap({
+        'id': 'pin-multi-1',
+        'name': 'Operador Híbrido',
+        'pin': '8181',
+        'master_category': 'Eletronica, producao, eletronica ',
+        'is_active': true,
+        'created_at': DateTime.now().toIso8601String(),
+      });
+
+      expect(multiPin.masterCategory, equals('eletronica,producao'));
+      expect(multiPin.masterCategories, equals(['eletronica', 'producao']));
+      expect(multiPin.isMasterPin, isFalse);
+      expect(multiPin.canAccessSector('eletronica'), isTrue);
+      expect(multiPin.canAccessSector('producao'), isTrue);
+      expect(multiPin.canAccessSector('outros'), isFalse);
+      expect(multiPin.canModify(prodElet), isTrue);
+      expect(multiPin.canModify(prodProd), isTrue);
+      expect(multiPin.canModify(prodOutros), isFalse);
+      expect(multiPin.masterCategoryLabel, equals('Eletrônica, Produção'));
+
+      // Round-trip de serialização
+      final reparsed = OperatorPinModel.fromMap(multiPin.toMap());
+      expect(reparsed.masterCategories, equals(['eletronica', 'producao']));
+      expect(reparsed.masterCategory, equals('eletronica,producao'));
+
+      // Se 'todas' estiver presente, normaliza para Mestre
+      final masterPin = multiPin.copyWith(masterCategories: ['eletronica', 'todas']);
+      expect(masterPin.isMasterPin, isTrue);
+      expect(masterPin.masterCategory, equals('todas'));
+      expect(masterPin.canModify(prodOutros), isTrue);
+    });
+
+    test('createOperatorPin, updateOperatorPin e deleteMasterCategory preservam múltiplos setores', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      final prev7373 = await service.validatePin('7373');
+      if (prev7373 != null) await service.deleteOperatorPin(prev7373.id);
+
+      // Cria setor customizado para testar exclusão parcial
+      final createdSector = await service.createMasterCategory(
+        name: 'Qualidade Multi',
+        description: 'Setor de teste',
+        masterPin: '4464',
+      );
+
+      await service.createOperatorPin(
+        name: 'Técnico Multi Setor',
+        pin: '7373',
+        masterCategories: ['eletronica', createdSector.id],
+      );
+
+      final validated = await service.validatePin('7373');
+      expect(validated, isNotNull);
+      expect(validated!.isMasterPin, isFalse);
+      expect(validated.masterCategories, equals(['eletronica', createdSector.id]));
+
+      // Atualiza adicionando mais um setor
+      final updated = await service.updateOperatorPin(
+        id: validated.id,
+        name: 'Técnico Multi Setor',
+        pin: '7373',
+        masterCategories: ['eletronica', 'producao', createdSector.id],
+      );
+      expect(updated.masterCategories, equals(['eletronica', 'producao', createdSector.id]));
+      expect(updated.canAccessSector('producao'), isTrue);
+
+      // Exclui o setor customizado -> PIN deve manter 'eletronica' e 'producao' sem perder acesso
+      await service.deleteMasterCategory(
+        id: createdSector.id,
+        masterPin: '4464',
+      );
+
+      final afterDelete = await service.validatePin('7373');
+      expect(afterDelete, isNotNull);
+      expect(afterDelete!.masterCategories, equals(['eletronica', 'producao']));
+      expect(afterDelete.masterCategory, equals('eletronica,producao'));
+
+      // Validação contra lista vazia de setores
+      await expectLater(
+        () => service.createOperatorPin(
+          name: 'Sem Setor',
+          pin: '7474',
+          masterCategories: [],
+        ),
+        throwsException,
+      );
+
+      // Limpeza do PIN criado no teste
+      await service.deleteOperatorPin(afterDelete.id);
+    });
+  });
 }

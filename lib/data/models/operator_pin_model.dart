@@ -4,7 +4,9 @@ class OperatorPinModel {
   final String id;
   final String name; // Nome do operador ou setor (ex: "Tomas - Supervisor", "Roberto - Linha")
   final String pin;  // Exatamente 4 dígitos
-  final String masterCategory; // 'eletronica', 'producao', 'todas'
+  /// Setores autorizados em formato canônico: `'todas'` (Mestre) ou lista
+  /// separada por vírgula (ex: `'eletronica'` ou `'eletronica,producao'`).
+  final String masterCategory;
   final bool isActive;
   final DateTime createdAt;
 
@@ -19,20 +21,51 @@ class OperatorPinModel {
 
   static String? Function(String sectorId)? customSectorNameResolver;
 
-  bool get isMasterPin => masterCategory == 'todas';
-  bool get canAccessAll => isMasterPin;
+  /// Faz o parsing de `masterCategory` (ex: `'eletronica,producao'`) para uma
+  /// lista normalizada e sem duplicatas de IDs de setores.
+  static List<String> parseMasterCategories(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const ['eletronica'];
+    final seen = <String>{};
+    final result = <String>[];
+    for (final part in raw.split(',')) {
+      final cleaned = part.trim().toLowerCase();
+      if (cleaned.isEmpty) continue;
+      if (cleaned == 'todas') return const ['todas'];
+      if (seen.add(cleaned)) {
+        result.add(cleaned);
+      }
+    }
+    return result.isEmpty ? const ['eletronica'] : List.unmodifiable(result);
+  }
 
-  String get masterCategoryLabel {
-    if (masterCategory.toLowerCase() == 'todas') {
+  /// Normaliza uma coleção de setores para a string canônica persistida em
+  /// `operator_pins.master_category` (sem exigir migração de coluna SQL).
+  static String normalizeMasterCategories(Iterable<String> sectors) {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final entry in sectors) {
+      for (final part in entry.split(',')) {
+        final cleaned = part.trim().toLowerCase();
+        if (cleaned.isEmpty) continue;
+        if (cleaned == 'todas') return 'todas';
+        if (seen.add(cleaned)) {
+          result.add(cleaned);
+        }
+      }
+    }
+    return result.isEmpty ? 'eletronica' : result.join(',');
+  }
+
+  static String resolveSectorLabel(String sectorId) {
+    final lower = sectorId.trim().toLowerCase();
+    if (lower == 'todas') {
       return 'Mestre (Todos os Setores)';
     }
-    final resolved = customSectorNameResolver?.call(masterCategory.toLowerCase());
+    final resolved = customSectorNameResolver?.call(lower);
     if (resolved != null && resolved.trim().isNotEmpty) {
       return resolved;
     }
-    switch (masterCategory.toLowerCase()) {
-      case 'todas':
-        return 'Mestre (Todos os Setores)';
+    switch (lower) {
       case 'eletronica':
         return 'Eletrônica';
       case 'producao':
@@ -44,17 +77,37 @@ class OperatorPinModel {
       case 'embalamento':
         return 'Embalamento';
       default:
-        return masterCategory
+        return lower
             .split('_')
             .map((w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}')
             .join(' ');
     }
   }
 
+  /// Lista de setores autorizados para este PIN (`['todas']` para Mestre).
+  List<String> get masterCategories => parseMasterCategories(masterCategory);
+
+  bool get isMasterPin => masterCategories.contains('todas');
+  bool get canAccessAll => isMasterPin;
+
+  /// Verifica se o PIN possui permissão direta para um setor específico.
+  bool canAccessSector(String sectorId) {
+    if (isMasterPin) return true;
+    return masterCategories.contains(sectorId.trim().toLowerCase());
+  }
+
+  String get masterCategoryLabel {
+    if (isMasterPin) {
+      return 'Mestre (Todos os Setores)';
+    }
+    return masterCategories.map(resolveSectorLabel).join(', ');
+  }
+
   /// Verifica se o operador com este PIN tem permissão para movimentar o produto
   bool canModify(ProductModel product) {
     if (isMasterPin) return true;
-    return product.masterCategories.contains(masterCategory.toLowerCase());
+    final allowed = masterCategories.toSet();
+    return product.masterCategories.any((m) => allowed.contains(m.toLowerCase()));
   }
 
   factory OperatorPinModel.fromMap(Map<String, dynamic> map) {
@@ -62,7 +115,9 @@ class OperatorPinModel {
       id: map['id']?.toString() ?? '',
       name: map['name']?.toString() ?? '',
       pin: map['pin']?.toString() ?? '',
-      masterCategory: map['master_category']?.toString().toLowerCase() ?? 'eletronica',
+      masterCategory: normalizeMasterCategories([
+        map['master_category']?.toString() ?? 'eletronica',
+      ]),
       isActive: map['is_active'] as bool? ?? true,
       createdAt: map['created_at'] != null
           ? DateTime.tryParse(map['created_at'].toString()) ?? DateTime.now()
@@ -75,7 +130,7 @@ class OperatorPinModel {
       if (id.isNotEmpty) 'id': id,
       'name': name,
       'pin': pin,
-      'master_category': masterCategory,
+      'master_category': normalizeMasterCategories([masterCategory]),
       'is_active': isActive,
       'created_at': createdAt.toIso8601String(),
     };
@@ -86,14 +141,20 @@ class OperatorPinModel {
     String? name,
     String? pin,
     String? masterCategory,
+    List<String>? masterCategories,
     bool? isActive,
     DateTime? createdAt,
   }) {
+    final resolvedMasterCategory = masterCategories != null
+        ? normalizeMasterCategories(masterCategories)
+        : (masterCategory != null
+            ? normalizeMasterCategories([masterCategory])
+            : this.masterCategory);
     return OperatorPinModel(
       id: id ?? this.id,
       name: name ?? this.name,
       pin: pin ?? this.pin,
-      masterCategory: masterCategory ?? this.masterCategory,
+      masterCategory: resolvedMasterCategory,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
     );

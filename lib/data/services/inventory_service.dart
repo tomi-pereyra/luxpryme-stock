@@ -1367,13 +1367,29 @@ class InventoryService {
       _productsStreamController.add(List.unmodifiable(_allProducts.isNotEmpty ? _allProducts : _localProducts));
     }
 
-    // Se houver algum PIN vinculado exclusivamente a essa categoria, migra para 'outros'
+    // Remove o setor excluído dos PINs vinculados; se ficar sem nenhum setor, migra para 'outros'
+    final affectedPins = <OperatorPinModel>[];
     for (int i = 0; i < _localPins.length; i++) {
-      if (_localPins[i].masterCategory.toLowerCase() == lowerId) {
-        _localPins[i] = _localPins[i].copyWith(masterCategory: 'outros');
+      final currentPin = _localPins[i];
+      if (!currentPin.isMasterPin && currentPin.masterCategories.contains(lowerId)) {
+        final remaining = List<String>.from(currentPin.masterCategories)..remove(lowerId);
+        if (remaining.isEmpty) remaining.add('outros');
+        final updatedPin = currentPin.copyWith(masterCategories: remaining);
+        _localPins[i] = updatedPin;
+        affectedPins.add(updatedPin);
       }
     }
-    await LocalCacheService.instance.savePins(_localPins);
+    if (affectedPins.isNotEmpty) {
+      await LocalCacheService.instance.savePins(_localPins);
+      if (!_pinsStreamController.isClosed) {
+        _pinsStreamController.add(List.unmodifiable(_localPins));
+      }
+      if (!_isLocalMode && _client != null) {
+        for (final updatedPin in affectedPins) {
+          unawaited(_backgroundSyncUpdateOperatorPin(updatedPin));
+        }
+      }
+    }
 
     _masterCategories.removeWhere((mc) => mc.id.toLowerCase() == lowerId);
     _saveMasterCategoriesLocal();
@@ -3418,6 +3434,7 @@ class InventoryService {
     required String name,
     required String pin,
     String masterCategory = 'eletronica',
+    List<String>? masterCategories,
   }) async {
     final cleanName = name.trim();
     final cleanPin = pin.trim();
@@ -3427,15 +3444,22 @@ class InventoryService {
     if (cleanPin.length != 4 || int.tryParse(cleanPin) == null) {
       throw Exception('O PIN deve conter exatamente 4 dígitos numéricos.');
     }
+    if (masterCategories != null && masterCategories.isEmpty) {
+      throw Exception('Selecione pelo menos um setor autorizado ou o perfil Mestre.');
+    }
     if (_localPins.any((p) => p.pin == cleanPin)) {
       throw Exception('Este PIN já está cadastrado para outro operador.');
     }
+
+    final normalizedSectors = masterCategories != null
+        ? OperatorPinModel.normalizeMasterCategories(masterCategories)
+        : OperatorPinModel.normalizeMasterCategories([masterCategory]);
 
     final newPin = OperatorPinModel(
       id: 'pin-${DateTime.now().millisecondsSinceEpoch}',
       name: cleanName,
       pin: cleanPin,
-      masterCategory: masterCategory.toLowerCase(),
+      masterCategory: normalizedSectors,
       isActive: true,
       createdAt: DateTime.now(),
     );
@@ -3485,12 +3509,13 @@ class InventoryService {
     }
   }
 
-  /// Atualiza o nome, PIN ou setor de um funcionário localmente (0ms) e sincroniza com o Supabase
+  /// Atualiza o nome, PIN ou setores de um funcionário localmente (0ms) e sincroniza com o Supabase
   Future<OperatorPinModel> updateOperatorPin({
     required String id,
     required String name,
     required String pin,
-    required String masterCategory,
+    String? masterCategory,
+    List<String>? masterCategories,
   }) async {
     final cleanName = name.trim();
     final cleanPin = pin.trim();
@@ -3499,6 +3524,12 @@ class InventoryService {
     }
     if (cleanPin.length != 4 || int.tryParse(cleanPin) == null) {
       throw Exception('O PIN deve conter exatamente 4 dígitos numéricos.');
+    }
+    if (masterCategories != null && masterCategories.isEmpty) {
+      throw Exception('Selecione pelo menos um setor autorizado ou o perfil Mestre.');
+    }
+    if (masterCategories == null && (masterCategory == null || masterCategory.trim().isEmpty)) {
+      throw Exception('Selecione pelo menos um setor autorizado ou o perfil Mestre.');
     }
 
     final idx = _localPins.indexWhere((p) => p.id == id);
@@ -3511,10 +3542,14 @@ class InventoryService {
       throw Exception('Este PIN já está em uso por outro funcionário.');
     }
 
+    final normalizedSectors = masterCategories != null
+        ? OperatorPinModel.normalizeMasterCategories(masterCategories)
+        : OperatorPinModel.normalizeMasterCategories([masterCategory!]);
+
     final updated = _localPins[idx].copyWith(
       name: cleanName,
       pin: cleanPin,
-      masterCategory: masterCategory.toLowerCase().trim(),
+      masterCategory: normalizedSectors,
     );
 
     _localPins[idx] = updated;
