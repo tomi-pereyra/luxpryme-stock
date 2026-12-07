@@ -5,6 +5,7 @@ import '../../core/utils/platform_io.dart';
 import '../models/category_model.dart';
 import '../models/master_category_model.dart';
 import '../models/operator_pin_model.dart';
+import '../models/product_bom_item_model.dart';
 import '../models/product_group_model.dart';
 import '../models/product_model.dart';
 import '../models/stock_conflict_model.dart';
@@ -331,6 +332,34 @@ class LocalCacheService {
           .toList();
     } catch (e) {
       debugPrint('Erro ao carregar cache de vínculos de grupos: $e');
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // INSUMOS / LISTA DE MATERIAIS (BOM INFORMATIVO)
+  // ---------------------------------------------------------------------------
+
+  Future<void> saveProductBomItems(List<ProductBomItemModel> items) async {
+    try {
+      final list = items.map((i) => i.toMap()).toList();
+      await PlatformIo.writeCacheString('cached_product_bom_items.json', jsonEncode(list));
+    } catch (e) {
+      debugPrint('Erro ao salvar cache de insumos (BOM): $e');
+    }
+  }
+
+  Future<List<ProductBomItemModel>?> loadProductBomItems() async {
+    try {
+      final str = await PlatformIo.readCacheString('cached_product_bom_items.json');
+      if (str == null || str.trim().isEmpty) return null;
+
+      final List list = jsonDecode(str);
+      return list
+          .map((item) => ProductBomItemModel.fromMap(Map<String, dynamic>.from(item)))
+          .toList();
+    } catch (e) {
+      debugPrint('Erro ao carregar cache de insumos (BOM): $e');
       return null;
     }
   }

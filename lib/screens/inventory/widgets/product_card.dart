@@ -8,6 +8,7 @@ import '../../../data/services/inventory_service.dart';
 import 'add_to_cart_dialog.dart';
 import 'category_stock_dialogs.dart';
 import 'duplicate_stock_dialog.dart';
+import 'manage_bom_dialog.dart';
 
 class ProductCard extends StatelessWidget {
   final ProductModel product;
@@ -368,6 +369,21 @@ class ProductCard extends StatelessWidget {
                       );
                       return;
                     }
+                    if (val == 'manage_bom') {
+                      ProductModel target = product;
+                      if (product.hasSeparateSectorStocks) {
+                        final picked = await DuplicateStockDialog.pickSectorStock(
+                          context,
+                          consolidatedProduct: product,
+                          actionTitle: 'Definir insumos de qual setor?',
+                        );
+                        if (picked == null || !context.mounted) return;
+                        target = picked;
+                      }
+                      if (!context.mounted) return;
+                      await ManageBomDialog.show(context, product: target);
+                      return;
+                    }
                     if (val == 'duplicate_stock') {
                       if (onDuplicateStock != null) {
                         onDuplicateStock!();
@@ -391,6 +407,19 @@ class ProductCard extends StatelessWidget {
                           ],
                         ),
                       ),
+                    const PopupMenuItem(
+                      value: 'manage_bom',
+                      child: Row(
+                        children: [
+                          Icon(Icons.schema_outlined, size: 18, color: Color(0xFF059669)),
+                          SizedBox(width: 8),
+                          Text(
+                            'Insumos (Lista de Materiais)',
+                            style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF059669)),
+                          ),
+                        ],
+                      ),
+                    ),
                     const PopupMenuItem(
                       value: 'duplicate_stock',
                       child: Row(
@@ -608,7 +637,7 @@ class ProductCard extends StatelessWidget {
               ),
             ],
 
-            // Etiquetas clicáveis de Grupos de Placas / Itens (N:N)
+            // Etiquetas clicáveis de Grupos de Placas / Itens (N:N) e Insumos (BOM)
             Builder(
               builder: (context) {
                 final groups = <ProductGroupModel>[];
@@ -616,52 +645,97 @@ class ProductCard extends StatelessWidget {
                 final sourceIds = product.hasSeparateSectorStocks
                     ? product.splitStocks.map((s) => s.id)
                     : [product.id];
+                int bomCount = 0;
+                ProductModel? bomOwner;
                 for (final pid in sourceIds) {
                   for (final g in InventoryService.instance.getGroupsForProduct(pid)) {
                     if (seenGroupIds.add(g.id)) groups.add(g);
                   }
+                  final items = InventoryService.instance.getBomItemsForProduct(pid);
+                  if (items.isNotEmpty) {
+                    bomCount += items.length;
+                    bomOwner ??= product.hasSeparateSectorStocks
+                        ? product.splitStocks.firstWhere((s) => s.id == pid, orElse: () => product)
+                        : product;
+                  }
                 }
-                if (groups.isEmpty) return const SizedBox.shrink();
+                if (groups.isEmpty && bomCount == 0) return const SizedBox.shrink();
 
                 return Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Wrap(
                     spacing: 6,
                     runSpacing: 4,
-                    children: groups.map((grp) {
-                      final grpColor = grp.masterCategory == 'todas'
-                          ? AppColors.primary
-                          : InventoryService.instance
-                              .getMasterCategoryById(grp.masterCategory)
-                              .color;
-                      return InkWell(
-                        onTap: onOpenGroup != null ? () => onOpenGroup!(grp) : null,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                          decoration: BoxDecoration(
-                            color: grpColor.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: grpColor.withValues(alpha: 0.4)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.workspaces_outlined, size: 11, color: grpColor),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Grupo: ${grp.name}',
-                                style: GoogleFonts.inter(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: grpColor,
+                    children: [
+                      ...groups.map((grp) {
+                        final grpColor = grp.masterCategory == 'todas'
+                            ? AppColors.primary
+                            : InventoryService.instance
+                                .getMasterCategoryById(grp.masterCategory)
+                                .color;
+                        return InkWell(
+                          onTap: onOpenGroup != null ? () => onOpenGroup!(grp) : null,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                            decoration: BoxDecoration(
+                              color: grpColor.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: grpColor.withValues(alpha: 0.4)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.workspaces_outlined, size: 11, color: grpColor),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Grupo: ${grp.name}',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: grpColor,
+                                  ),
                                 ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                      if (bomCount > 0)
+                        InkWell(
+                          onTap: () => ManageBomDialog.show(
+                            context,
+                            product: bomOwner ?? product,
+                          ),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: const Color(0xFF059669).withValues(alpha: 0.4),
                               ),
-                            ],
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.schema_outlined,
+                                    size: 11, color: Color(0xFF059669)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Insumos: $bomCount',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF059669),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      );
-                    }).toList(),
+                    ],
                   ),
                 );
               },

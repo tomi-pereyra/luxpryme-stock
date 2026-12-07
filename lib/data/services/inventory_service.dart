@@ -9,6 +9,7 @@ import '../models/cart_item_model.dart';
 import '../models/category_model.dart';
 import '../models/master_category_model.dart';
 import '../models/operator_pin_model.dart';
+import '../models/product_bom_item_model.dart';
 import '../models/product_group_model.dart';
 import '../models/product_model.dart';
 import '../models/stock_conflict_model.dart';
@@ -89,6 +90,7 @@ class InventoryService {
   List<StockConflictModel> _conflicts = [];
   List<ProductGroupModel> _productGroups = [];
   List<ProductGroupItemModel> _productGroupItems = [];
+  List<ProductBomItemModel> _bomItems = [];
 
   final _categoriesStreamController =
       StreamController<List<CategoryModel>>.broadcast();
@@ -108,13 +110,20 @@ class InventoryService {
       StreamController<List<ProductGroupModel>>.broadcast();
   final _productGroupItemsStreamController =
       StreamController<List<ProductGroupItemModel>>.broadcast();
+  final _bomItemsStreamController =
+      StreamController<List<ProductBomItemModel>>.broadcast();
 
   Map<String, List<ProductGroupModel>>? _groupsByProductIdCache;
   Map<String, List<ProductGroupItemModel>>? _itemsByGroupIdCache;
+  Map<String, List<ProductBomItemModel>>? _bomByParentIdCache;
 
   void _invalidateGroupCaches() {
     _groupsByProductIdCache = null;
     _itemsByGroupIdCache = null;
+  }
+
+  void _invalidateBomCache() {
+    _bomByParentIdCache = null;
   }
 
   /// Resolve nome da categoria por ID (suporta categorias normais e particulares '__local__:')
@@ -333,10 +342,20 @@ class InventoryService {
         }
       }
 
+      final cachedBomItems = await LocalCacheService.instance.loadProductBomItems();
+      if (cachedBomItems != null && cachedBomItems.isNotEmpty) {
+        _bomItems = cachedBomItems;
+        _invalidateBomCache();
+        if (!_bomItemsStreamController.isClosed) {
+          _bomItemsStreamController.add(List.unmodifiable(_bomItems));
+        }
+      }
+
       _isCacheLoaded = true;
       if (!_isLocalMode && _client != null) {
         unawaited(fetchOperatorPins());
         unawaited(fetchProductGroups());
+        unawaited(fetchBomItems());
       }
     } catch (e) {
       debugPrint('Aviso ao inicializar cache local persistente: $e');
@@ -1754,12 +1773,13 @@ class InventoryService {
     // 2. Descarrega fila local pendente primeiro para não sobrescrever edições locais
     await _flushPendingSyncQueue(rethrowOnError: true);
 
-    // 3. Baixa categorias, setores, grupos e PINs atualizados do servidor
+    // 3. Baixa categorias, setores, grupos, insumos (BOM) e PINs atualizados do servidor
     await Future.wait([
       fetchCategories(throwOnError: true),
       fetchMasterCategories(throwOnError: true),
       fetchOperatorPins(),
       fetchProductGroups(),
+      fetchBomItems(),
     ]);
 
     // 4. Baixa o catálogo completo de produtos (ativos e arquivados) com validação real de erro
@@ -4565,6 +4585,160 @@ class InventoryService {
     }
     if (!_productGroupItemsStreamController.isClosed) {
       _productGroupItemsStreamController.add(List.unmodifiable(_productGroupItems));
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // INSUMOS / LISTA DE MATERIAIS (BOM INFORMATIVO - SEM MOVIMENTAR ESTOQUE)
+  // ---------------------------------------------------------------------------
+
+  RealtimeChannel? _bomRealtimeChannel;
+  bool _hasInitialBomFetch = false;
+
+  List<ProductBomItemModel> get currentBomItems => List.unmodifiable(_bomItems);
+
+  Stream<List<ProductBomItemModel>> streamBomItems() {
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialBomFetch) {
+        _hasInitialBomFetch = true;
+        unawaited(fetchBomItems());
+      }
+      _subscribeBomItemsRealtime();
+    }
+    return _streamWithInitial(
+      () => List.unmodifiable(_bomItems),
+      _bomItemsStreamController.stream,
+    );
+  }
+
+  void _rebuildBomCacheIfNeeded() {
+    if (_bomByParentIdCache != null) return;
+    final byParent = <String, List<ProductBomItemModel>>{};
+    for (final item in _bomItems) {
+      (byParent[item.parentProductId] ??= []).add(item);
+    }
+    for (final list in byParent.values) {
+      list.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    }
+    _bomByParentIdCache = byParent;
+  }
+
+  /// Busca O(1) dos insumos cadastrados para o item [parentProductId].
+  List<ProductBomItemModel> getBomItemsForProduct(String parentProductId) {
+    _rebuildBomCacheIfNeeded();
+    return List.unmodifiable(_bomByParentIdCache?[parentProductId] ?? const []);
+  }
+
+  bool hasBomItems(String parentProductId) {
+    _rebuildBomCacheIfNeeded();
+    return (_bomByParentIdCache?[parentProductId]?.isNotEmpty) ?? false;
+  }
+
+  Future<void> fetchBomItems() async {
+    if (_isLocalMode || _client == null) return;
+    try {
+      final res = await _client!
+          .from(AppConstants.tableProductBomItems)
+          .select()
+          .order('sort_order', ascending: true);
+
+      _bomItems = (res as List)
+          .map((e) => ProductBomItemModel.fromMap(e as Map<String, dynamic>))
+          .toList();
+      _invalidateBomCache();
+      await LocalCacheService.instance.saveProductBomItems(_bomItems);
+      if (!_bomItemsStreamController.isClosed) {
+        _bomItemsStreamController.add(List.unmodifiable(_bomItems));
+      }
+    } catch (e) {
+      debugPrint('Aviso ao buscar product_bom_items do Supabase (rode a migração SQL de insumos): $e');
+    }
+  }
+
+  void _subscribeBomItemsRealtime() {
+    if (_client == null || _bomRealtimeChannel != null) return;
+    _bomRealtimeChannel = _client!
+        .channel('public:product_bom_items_live')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: AppConstants.tableProductBomItems,
+          callback: (_) => unawaited(fetchBomItems()),
+        )
+        .subscribe();
+  }
+
+  /// Define a lista completa de insumos (opcional/informativa) de um produto.
+  Future<void> setProductBomItems(
+    String parentProductId,
+    List<({String componentProductId, double quantityPerUnit, String? notes})> entries,
+  ) async {
+    final now = DateTime.now();
+    _bomItems.removeWhere((b) => b.parentProductId == parentProductId);
+
+    final List<ProductBomItemModel> newRows = [];
+    final seenComponents = <String>{};
+    for (int i = 0; i < entries.length; i++) {
+      final entry = entries[i];
+      if (entry.componentProductId == parentProductId) continue;
+      if (!seenComponents.add(entry.componentProductId)) continue;
+      final cleanQty = (entry.quantityPerUnit * 1000).roundToDouble() / 1000;
+      if (cleanQty <= 0) continue;
+
+      newRows.add(ProductBomItemModel(
+        id: 'bom-${now.microsecondsSinceEpoch}-$i',
+        parentProductId: parentProductId,
+        componentProductId: entry.componentProductId,
+        quantityPerUnit: cleanQty,
+        notes: (entry.notes != null && entry.notes!.trim().isNotEmpty)
+            ? entry.notes!.trim()
+            : null,
+        sortOrder: i,
+        createdAt: now,
+      ));
+    }
+
+    _bomItems.addAll(newRows);
+    _invalidateBomCache();
+    await LocalCacheService.instance.saveProductBomItems(_bomItems);
+    if (!_bomItemsStreamController.isClosed) {
+      _bomItemsStreamController.add(List.unmodifiable(_bomItems));
+    }
+
+    if (!_isLocalMode &&
+        _client != null &&
+        ProductModel.uuidRegex.hasMatch(parentProductId)) {
+      unawaited(_syncBomItemsToSupabase(parentProductId, newRows));
+    }
+  }
+
+  Future<void> _syncBomItemsToSupabase(
+    String parentProductId,
+    List<ProductBomItemModel> rows,
+  ) async {
+    if (_client == null || _isLocalMode) return;
+    try {
+      await _client!
+          .from(AppConstants.tableProductBomItems)
+          .delete()
+          .eq('parent_product_id', parentProductId);
+
+      final validRows = rows
+          .where((r) => ProductModel.uuidRegex.hasMatch(r.componentProductId))
+          .map((r) => {
+                'parent_product_id': parentProductId,
+                'component_product_id': r.componentProductId,
+                'quantity_per_unit': r.quantityPerUnit,
+                if (r.notes != null && r.notes!.isNotEmpty) 'notes': r.notes,
+                'sort_order': r.sortOrder,
+              })
+          .toList();
+
+      if (validRows.isNotEmpty) {
+        await _client!.from(AppConstants.tableProductBomItems).insert(validRows);
+      }
+    } catch (e) {
+      debugPrint('Aviso ao sincronizar insumos (BOM) no Supabase: $e');
     }
   }
 }

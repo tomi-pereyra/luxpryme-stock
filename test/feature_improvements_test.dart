@@ -9,6 +9,7 @@ import 'package:luxpryme_stock/data/models/cart_item_model.dart';
 import 'package:luxpryme_stock/data/models/product_group_model.dart';
 import 'package:luxpryme_stock/data/services/inventory_service.dart';
 import 'package:luxpryme_stock/data/services/local_cache_service.dart';
+import 'package:luxpryme_stock/screens/inventory/widgets/bom_report_dialog.dart';
 import 'package:luxpryme_stock/screens/inventory/widgets/group_report_dialog.dart';
 import 'package:luxpryme_stock/screens/inventory/widgets/sector_report_dialog.dart';
 
@@ -1986,6 +1987,110 @@ void main() {
       expect(afterPinTransfer.quantityForCategory(kGravar), equals(300));
       expect(afterPinTransfer.quantityForCategory(kRevisao), equals(699));
       expect(afterPinTransfer.quantity, equals(999));
+    });
+
+    test('Insumos (BOM informativo): vincula insumos, consolida múltiplos itens e calcula falta/multi-nível sem mexer no estoque', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      const led = ProductModel(
+        id: 'bom-led',
+        name: 'LED SMD 2835',
+        internalCode: 'LED-01',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 250,
+      );
+      const fio = ProductModel(
+        id: 'bom-fio',
+        name: 'Fio Paralelo 0,5mm',
+        internalCode: 'FIO-05',
+        masterCategories: ['producao'],
+        categoryIds: [],
+        unit: 'M',
+        quantity: 20,
+      );
+      const placa = ProductModel(
+        id: 'bom-placa',
+        name: 'Placa Slim 300',
+        internalCode: 'PLC-300',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 30,
+      );
+      const lumA = ProductModel(
+        id: 'bom-lum-a',
+        name: 'Luminária A',
+        internalCode: 'LUM-A',
+        masterCategories: ['producao'],
+        categoryIds: [],
+        quantity: 0,
+      );
+      const lumB = ProductModel(
+        id: 'bom-lum-b',
+        name: 'Luminária B',
+        internalCode: 'LUM-B',
+        masterCategories: ['producao'],
+        categoryIds: [],
+        quantity: 0,
+      );
+
+      for (final p in [led, fio, placa, lumA, lumB]) {
+        await service.createProduct(p);
+      }
+
+      // Placa usa 4 LEDs
+      await service.setProductBomItems(placa.id, [
+        (componentProductId: led.id, quantityPerUnit: 4, notes: 'D1-D4'),
+      ]);
+      // Luminária A usa 1 Placa + 0,25 M de fio
+      await service.setProductBomItems(lumA.id, [
+        (componentProductId: placa.id, quantityPerUnit: 1, notes: null),
+        (componentProductId: fio.id, quantityPerUnit: 0.25, notes: 'Rabicho'),
+      ]);
+      // Luminária B usa 2 Placas + 0,5 M de fio
+      await service.setProductBomItems(lumB.id, [
+        (componentProductId: placa.id, quantityPerUnit: 2, notes: null),
+        (componentProductId: fio.id, quantityPerUnit: 0.5, notes: null),
+      ]);
+
+      // 1 nível (direto): 50x Lum A + 20x Lum B -> Placa: 50 + 40 = 90 (estoque 30 -> falta 60); Fio: 12.5 + 10 = 22.5 M (estoque 20 -> falta 2.5 M)
+      final directReport = BomReportDialog.calculateRequiredInputs(
+        selections: [
+          const BomBuildSelection(product: lumA, buildQuantity: 50),
+          const BomBuildSelection(product: lumB, buildQuantity: 20),
+        ],
+        allBomItems: service.currentBomItems,
+        allProducts: service.currentProducts,
+        recursiveSubAssemblies: false,
+      );
+
+      final reqPlaca = directReport.firstWhere((r) => r.component.id == placa.id);
+      final reqFio = directReport.firstWhere((r) => r.component.id == fio.id);
+      expect(reqPlaca.totalRequired, equals(90));
+      expect(reqPlaca.missingQuantity, equals(60));
+      expect(reqPlaca.usages.length, equals(2));
+      expect(reqFio.totalRequired, equals(22.5));
+      expect(reqFio.missingQuantity, equals(2.5));
+
+      // Multi-nível (explodindo sub-insumos): 90 Placas x 4 LEDs = 360 LEDs (estoque 250 -> falta 110)
+      final recursiveReport = BomReportDialog.calculateRequiredInputs(
+        selections: [
+          const BomBuildSelection(product: lumA, buildQuantity: 50),
+          const BomBuildSelection(product: lumB, buildQuantity: 20),
+        ],
+        allBomItems: service.currentBomItems,
+        allProducts: service.currentProducts,
+        recursiveSubAssemblies: true,
+      );
+      final reqLed = recursiveReport.firstWhere((r) => r.component.id == led.id);
+      expect(reqLed.totalRequired, equals(360));
+      expect(reqLed.missingQuantity, equals(110));
+
+      // Garante que o recurso é 100% informativo (nenhum saldo foi alterado)
+      expect(service.getProductById(led.id)!.quantity, equals(250));
+      expect(service.getProductById(placa.id)!.quantity, equals(30));
+      expect(service.getProductById(fio.id)!.quantity, equals(20));
     });
   });
 }

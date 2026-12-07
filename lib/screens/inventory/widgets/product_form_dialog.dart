@@ -8,6 +8,7 @@ import '../../../data/models/product_group_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'categories_manage_dialog.dart';
+import 'manage_bom_dialog.dart';
 import 'pin_confirmation_dialog.dart';
 
 class ProductFormDialog extends StatefulWidget {
@@ -1452,6 +1453,67 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                           );
                         },
                       ),
+
+                      // Insumos / Lista de Materiais (Opcional - Informativo)
+                      if (isEditing && widget.productToEdit != null) ...[
+                        Builder(
+                          builder: (context) {
+                            final bomList = InventoryService.instance
+                                .getBomItemsForProduct(widget.productToEdit!.id);
+                            return Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5).withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF059669).withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.schema_outlined,
+                                      size: 20, color: Color(0xFF059669)),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Insumos / Lista de Materiais (Opcional)',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        Text(
+                                          bomList.isEmpty
+                                              ? 'Nenhum insumo vinculado (apenas informativo).'
+                                              : '${bomList.length} insumo(s) cadastrado(s) para fabricar este item.',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 11.5,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () async {
+                                      final changed = await ManageBomDialog.show(
+                                        context,
+                                        product: widget.productToEdit!,
+                                      );
+                                      if (changed && mounted) setState(() {});
+                                    },
+                                    child: Text(bomList.isEmpty ? 'Adicionar' : 'Gerenciar'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                      ],
 
                       // Localização Física
                       Text(

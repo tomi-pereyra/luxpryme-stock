@@ -10,6 +10,7 @@ import '../../core/widgets/lux_logo.dart';
 import '../../core/widgets/responsive_card_grid.dart';
 import '../../data/models/category_model.dart';
 import '../../data/models/master_category_model.dart';
+import '../../data/models/product_bom_item_model.dart';
 import '../../data/models/product_group_model.dart';
 import '../../data/models/product_model.dart';
 import '../../data/models/stock_conflict_model.dart';
@@ -30,6 +31,7 @@ import 'widgets/library_mode_screen.dart';
 import 'widgets/batch_add_master_category_dialog.dart';
 import 'widgets/batch_add_to_cart_dialog.dart';
 import 'widgets/batch_change_category_dialog.dart';
+import 'widgets/bom_report_dialog.dart';
 import 'widgets/duplicate_stock_dialog.dart';
 import 'widgets/sector_report_dialog.dart';
 import 'widgets/stock_conflict_dialog.dart';
@@ -74,6 +76,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   late final Stream<List<StockConflictModel>> _conflictsStream;
   late final Stream<List<ProductModel>> _trashStream;
   late final Stream<List<ProductGroupItemModel>> _groupItemsStream;
+  late final Stream<List<ProductBomItemModel>> _bomItemsStream;
 
   // Cache / Memoização de processamento dos 5.400+ produtos (0ms em rebuilds sem mudança de filtro/dados)
   List<ProductModel>? _memoAllStreamProducts;
@@ -103,6 +106,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     _conflictsStream = InventoryService.instance.streamStockConflicts();
     _trashStream = InventoryService.instance.streamTrashProducts();
     _groupItemsStream = InventoryService.instance.streamProductGroupItems();
+    _bomItemsStream = InventoryService.instance.streamBomItems();
     _searchController.addListener(_onSearchChanged);
   }
 
@@ -1617,6 +1621,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         onPressed: () => _openGroupsScreen(),
                       ),
 
+                      // Botão Relatório de Insumos para Montagem (BOM)
+                      IconButton(
+                        icon: const Icon(Icons.schema_outlined),
+                        tooltip: 'Relatório de Insumos para Montagem (Lista de Materiais)',
+                        onPressed: () => BomReportDialog.show(context),
+                      ),
+
                       // Botão Relatório de Setor
                       IconButton(
                         icon: const Icon(Icons.assessment_outlined),
@@ -1751,6 +1762,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         onSelected: (val) {
                           if (val == 'groups') {
                             _openGroupsScreen();
+                          } else if (val == 'bom_report') {
+                            BomReportDialog.show(context);
                           } else if (val == 'report') {
                             SectorReportDialog.show(
                               context,
@@ -1787,6 +1800,16 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   Icon(Icons.workspaces_outlined, size: 18, color: AppColors.primary),
                                   SizedBox(width: 10),
                                   Text('Grupos de Placas'),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: 'bom_report',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.schema_outlined, size: 18, color: Color(0xFF059669)),
+                                  SizedBox(width: 10),
+                                  Text('Relatório de Insumos'),
                                 ],
                               ),
                             ),
@@ -2349,7 +2372,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         : StreamBuilder<List<ProductGroupItemModel>>(
                             stream: _groupItemsStream,
                             initialData: InventoryService.instance.currentProductGroupItems,
-                            builder: (context, _) => ResponsiveCardGrid(
+                            builder: (context, _) => StreamBuilder<List<ProductBomItemModel>>(
+                              stream: _bomItemsStream,
+                              initialData: InventoryService.instance.currentBomItems,
+                              builder: (context, _) => ResponsiveCardGrid(
                               padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
                               maxCrossAxisExtent: 460,
                               crossAxisSpacing: 14,
@@ -2374,6 +2400,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                       _openGroupsScreen(initialGroupId: grp.id),
                                 );
                               },
+                            ),
                             ),
                           ),
                       ),
