@@ -4121,14 +4121,49 @@ class InventoryService {
     return List.unmodifiable(_groupsByProductIdCache?[productId] ?? const []);
   }
 
-  /// Retorna outros grupos que também compartilham [productId] (ex: PCIs compartilhadas).
+  /// Retorna os vínculos detalhados (incluindo categoria específica, se houver) de [productId].
+  List<({ProductGroupModel group, ProductGroupItemModel link})> getGroupLinksForProduct(
+    String productId,
+  ) {
+    final groupById = {for (final g in _productGroups) g.id: g};
+    final result = <({ProductGroupModel group, ProductGroupItemModel link})>[];
+    for (final link in _productGroupItems) {
+      if (link.productId != productId) continue;
+      final grp = groupById[link.groupId];
+      if (grp == null) continue;
+      result.add((group: grp, link: link));
+    }
+    result.sort((a, b) => a.group.name.toLowerCase().compareTo(b.group.name.toLowerCase()));
+    return result;
+  }
+
+  /// Retorna outros grupos que compartilham o MESMO saldo de [productId]
+  /// (considerando [categoryKey]: duas categorias diferentes do mesmo item NÃO se sobrepõem).
   List<ProductGroupModel> getSharedGroupsForProduct(
     String productId, {
     String? excludeGroupId,
+    String? categoryKey,
   }) {
-    final all = getGroupsForProduct(productId);
-    if (excludeGroupId == null) return all;
-    return all.where((g) => g.id != excludeGroupId).toList();
+    final cleanCat = ProductGroupItemModel.normalizeCategoryKey(categoryKey);
+    final probe = ProductGroupItemModel(
+      id: '',
+      groupId: excludeGroupId ?? '',
+      productId: productId,
+      categoryKey: cleanCat,
+    );
+    final groupById = {for (final g in _productGroups) g.id: g};
+    final result = <ProductGroupModel>[];
+    final seen = <String>{};
+    for (final link in _productGroupItems) {
+      if (excludeGroupId != null && link.groupId == excludeGroupId) continue;
+      if (!probe.overlapsStockWith(link)) continue;
+      final grp = groupById[link.groupId];
+      if (grp != null && seen.add(grp.id)) {
+        result.add(grp);
+      }
+    }
+    result.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return result;
   }
 
   /// Retorna todos os vínculos de itens pertencentes ao grupo [groupId].
@@ -4144,16 +4179,16 @@ class InventoryService {
     return null;
   }
 
-  /// Calcula o total consolidado de unidades de um grupo (soma dos produtos ativos vinculados).
+  /// Calcula o total consolidado de unidades de um grupo (respeitando vínculos por categoria específica).
   double computeGroupTotalQuantity(String groupId) {
     final links = getItemsForGroup(groupId);
     double sum = 0;
     final seen = <String>{};
     for (final link in links) {
-      if (!seen.add(link.productId)) continue;
+      if (!seen.add(link.uniqueLinkKey)) continue;
       final prod = getProductById(link.productId);
       if (prod != null && !prod.isArchived) {
-        sum += prod.quantity;
+        sum += link.effectiveQuantityFor(prod);
       }
     }
     return (sum * 1000).roundToDouble() / 1000;
@@ -4231,6 +4266,7 @@ class InventoryService {
     num minQuantity = 0,
     num suggestedPurchaseQuantity = 0,
     List<({String productId, String? stageLabel})> initialItems = const [],
+    List<GroupItemInput> initialEntries = const [],
   }) async {
     final cleanName = name.trim();
     if (cleanName.isEmpty) {
@@ -4268,9 +4304,19 @@ class InventoryService {
     _productGroups.add(newGroup);
     _productGroups.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
+    final combinedEntries = <GroupItemInput>[
+      ...initialEntries,
+      ...initialItems.map((e) => GroupItemInput(
+            productId: e.productId,
+            stageLabel: e.stageLabel,
+          )),
+    ];
+
     final List<ProductGroupItemModel> createdLinks = [];
-    for (int i = 0; i < initialItems.length; i++) {
-      final entry = initialItems[i];
+    final seenKeys = <String>{};
+    for (int i = 0; i < combinedEntries.length; i++) {
+      final entry = combinedEntries[i];
+      if (!seenKeys.add(entry.uniqueLinkKey)) continue;
       createdLinks.add(ProductGroupItemModel(
         id: 'grpi-${now.microsecondsSinceEpoch}-$i',
         groupId: newGroup.id,
@@ -4278,7 +4324,8 @@ class InventoryService {
         stageLabel: (entry.stageLabel != null && entry.stageLabel!.trim().isNotEmpty)
             ? entry.stageLabel!.trim()
             : null,
-        sortOrder: i,
+        categoryKey: entry.normalizedCategoryKey,
+        sortOrder: createdLinks.length,
         createdAt: now,
       ));
     }
@@ -4447,10 +4494,10 @@ class InventoryService {
     }
   }
 
-  /// Substitui a lista de itens/estados vinculados a um grupo.
+  /// Substitui a lista de itens/estados (ou categorias específicas) vinculados a um grupo.
   Future<void> setGroupItems(
     String groupId,
-    List<({String productId, String? stageLabel})> entries,
+    List<GroupItemInput> entries,
   ) async {
     final now = DateTime.now();
     _productGroupItems.removeWhere((l) => l.groupId == groupId);
@@ -4459,7 +4506,7 @@ class InventoryService {
     final seen = <String>{};
     for (int i = 0; i < entries.length; i++) {
       final entry = entries[i];
-      if (!seen.add(entry.productId)) continue;
+      if (!seen.add(entry.uniqueLinkKey)) continue;
       newLinks.add(ProductGroupItemModel(
         id: 'grpi-${now.microsecondsSinceEpoch}-$i',
         groupId: groupId,
@@ -4467,7 +4514,8 @@ class InventoryService {
         stageLabel: (entry.stageLabel != null && entry.stageLabel!.trim().isNotEmpty)
             ? entry.stageLabel!.trim()
             : null,
-        sortOrder: i,
+        categoryKey: entry.normalizedCategoryKey,
+        sortOrder: newLinks.length,
         createdAt: now,
       ));
     }
@@ -4478,6 +4526,42 @@ class InventoryService {
 
     if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(groupId)) {
       unawaited(_syncGroupItemsToSupabase(groupId, newLinks));
+    }
+  }
+
+  /// Reordena os itens dentro de um mesmo grupo (arrastar e soltar), persistindo `sortOrder`.
+  Future<void> reorderGroupItems(
+    String groupId,
+    List<String> orderedLinkIds,
+  ) async {
+    final existing = getItemsForGroup(groupId);
+    if (existing.length < 2) return;
+
+    final byId = {for (final l in existing) l.id: l};
+    final reordered = <ProductGroupItemModel>[];
+    final seenIds = <String>{};
+
+    for (final lid in orderedLinkIds) {
+      final match = byId[lid];
+      if (match != null && seenIds.add(lid)) {
+        reordered.add(match.copyWith(sortOrder: reordered.length));
+      }
+    }
+    // Garante que qualquer link que não estava visível (ex: arquivado) seja preservado no final
+    for (final l in existing) {
+      if (seenIds.add(l.id)) {
+        reordered.add(l.copyWith(sortOrder: reordered.length));
+      }
+    }
+
+    _productGroupItems.removeWhere((l) => l.groupId == groupId);
+    _productGroupItems.addAll(reordered);
+    _invalidateGroupCaches();
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+    _emitGroupStreams();
+
+    if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(groupId)) {
+      unawaited(_syncGroupItemsToSupabase(groupId, reordered));
     }
   }
 
@@ -4528,23 +4612,42 @@ class InventoryService {
     }
   }
 
-  Future<void> removeProductFromGroup(String groupId, String productId) async {
-    _productGroupItems.removeWhere((l) => l.groupId == groupId && l.productId == productId);
+  Future<void> removeProductFromGroup(
+    String groupId,
+    String productId, {
+    String? linkId,
+    String? categoryKey,
+  }) async {
+    final cleanCat = ProductGroupItemModel.normalizeCategoryKey(categoryKey);
+    if (linkId != null && linkId.isNotEmpty) {
+      _productGroupItems.removeWhere((l) => l.groupId == groupId && l.id == linkId);
+    } else if (cleanCat != null) {
+      _productGroupItems.removeWhere(
+        (l) =>
+            l.groupId == groupId &&
+            l.productId == productId &&
+            ProductGroupItemModel.normalizeCategoryKey(l.categoryKey) == cleanCat,
+      );
+    } else {
+      _productGroupItems.removeWhere((l) => l.groupId == groupId && l.productId == productId);
+    }
+
+    final remainingForGroup = _productGroupItems.where((l) => l.groupId == groupId).toList()
+      ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    for (int i = 0; i < remainingForGroup.length; i++) {
+      final idx = _productGroupItems.indexWhere((l) => l.id == remainingForGroup[i].id);
+      if (idx != -1) {
+        _productGroupItems[idx] = remainingForGroup[i].copyWith(sortOrder: i);
+      }
+    }
+
     _invalidateGroupCaches();
     await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
     _emitGroupStreams();
 
-    if (!_isLocalMode &&
-        _client != null &&
-        ProductModel.uuidRegex.hasMatch(groupId) &&
-        ProductModel.uuidRegex.hasMatch(productId)) {
-      unawaited(_client!
-          .from(AppConstants.tableProductGroupItems)
-          .delete()
-          .eq('group_id', groupId)
-          .eq('product_id', productId)
-          .then((_) {})
-          .catchError((e) => debugPrint('Aviso ao remover item do grupo no Supabase: $e')));
+    if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(groupId)) {
+      final updatedGroupLinks = getItemsForGroup(groupId);
+      unawaited(_syncGroupItemsToSupabase(groupId, updatedGroupLinks));
     }
   }
 
@@ -4560,19 +4663,44 @@ class InventoryService {
           .delete()
           .eq('group_id', groupId);
 
-      final validRows = links
-          .where((l) => ProductModel.uuidRegex.hasMatch(l.productId))
+      final validLinks = links.where((l) => ProductModel.uuidRegex.hasMatch(l.productId)).toList();
+      if (validLinks.isEmpty) return;
+
+      final rowsWithCategoryKey = validLinks
           .map((l) => {
                 'group_id': groupId,
                 'product_id': l.productId,
+                'category_key': ProductGroupItemModel.normalizeCategoryKey(l.categoryKey) ?? '',
                 if (l.stageLabel != null && l.stageLabel!.isNotEmpty)
                   'stage_label': l.stageLabel,
                 'sort_order': l.sortOrder,
               })
           .toList();
 
-      if (validRows.isNotEmpty) {
-        await _client!.from(AppConstants.tableProductGroupItems).insert(validRows);
+      try {
+        await _client!.from(AppConstants.tableProductGroupItems).insert(rowsWithCategoryKey);
+      } catch (e) {
+        // Fallback automático caso a coluna `category_key` ainda não tenha sido criada no Supabase
+        if (e.toString().contains('category_key') || e.toString().contains('PGRST204')) {
+          final seenFallbackProducts = <String>{};
+          final fallbackRows = <Map<String, dynamic>>[];
+          for (final l in validLinks) {
+            if (!seenFallbackProducts.add(l.productId)) continue;
+            final encodedStage = l.encodeStageLabelForFallback();
+            fallbackRows.add({
+              'group_id': groupId,
+              'product_id': l.productId,
+              if (encodedStage != null && encodedStage.isNotEmpty)
+                'stage_label': encodedStage,
+              'sort_order': l.sortOrder,
+            });
+          }
+          if (fallbackRows.isNotEmpty) {
+            await _client!.from(AppConstants.tableProductGroupItems).insert(fallbackRows);
+          }
+        } else {
+          rethrow;
+        }
       }
     } catch (e) {
       debugPrint('Aviso ao sincronizar itens do grupo no Supabase: $e');
@@ -4594,20 +4722,36 @@ class InventoryService {
             .eq('group_id', gid)
             .eq('product_id', productId);
       }
-      final rowsToAdd = addedLinks
-          .where((l) => ProductModel.uuidRegex.hasMatch(l.groupId))
-          .map((l) => {
-                'group_id': l.groupId,
-                'product_id': productId,
-                if (l.stageLabel != null && l.stageLabel!.isNotEmpty)
-                  'stage_label': l.stageLabel,
-                'sort_order': l.sortOrder,
-              })
-          .toList();
-      if (rowsToAdd.isNotEmpty) {
-        await _client!
-            .from(AppConstants.tableProductGroupItems)
-            .upsert(rowsToAdd, onConflict: 'group_id,product_id');
+      final validAdded = addedLinks.where((l) => ProductModel.uuidRegex.hasMatch(l.groupId)).toList();
+      if (validAdded.isNotEmpty) {
+        final rowsWithCategory = validAdded
+            .map((l) => {
+                  'group_id': l.groupId,
+                  'product_id': productId,
+                  'category_key': ProductGroupItemModel.normalizeCategoryKey(l.categoryKey) ?? '',
+                  if (l.stageLabel != null && l.stageLabel!.isNotEmpty)
+                    'stage_label': l.stageLabel,
+                  'sort_order': l.sortOrder,
+                })
+            .toList();
+        try {
+          await _client!
+              .from(AppConstants.tableProductGroupItems)
+              .upsert(rowsWithCategory, onConflict: 'group_id,product_id,category_key');
+        } catch (e) {
+          final fallbackRows = validAdded
+              .map((l) => {
+                    'group_id': l.groupId,
+                    'product_id': productId,
+                    if (l.stageLabel != null && l.stageLabel!.isNotEmpty)
+                      'stage_label': l.stageLabel,
+                    'sort_order': l.sortOrder,
+                  })
+              .toList();
+          await _client!
+              .from(AppConstants.tableProductGroupItems)
+              .upsert(fallbackRows, onConflict: 'group_id,product_id');
+        }
       }
     } catch (e) {
       debugPrint('Aviso ao sincronizar grupos do produto no Supabase: $e');

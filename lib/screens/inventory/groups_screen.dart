@@ -33,10 +33,29 @@ class _GroupsScreenState extends State<GroupsScreen> {
   late String _selectedSectorId;
   bool _onlyBelowMin = false;
   String? _highlightedGroupId;
+  // Todos os grupos iniciam sempre colapsados; expandem apenas quando clicados na seta.
+  final Set<String> _expandedGroupIds = {};
 
   Color _groupSectorColor(ProductGroupModel group) {
     if (group.masterCategory == 'todas') return AppColors.primary;
     return InventoryService.instance.getMasterCategoryById(group.masterCategory).color;
+  }
+
+  String _resolveCategoryLabel(String categoryKey, Map<String, String> catMap) {
+    if (ProductModel.isLocalSplitKey(categoryKey)) {
+      return ProductModel.localSplitName(categoryKey);
+    }
+    return catMap[categoryKey] ?? InventoryService.instance.getCategoryNameById(categoryKey);
+  }
+
+  void _toggleGroupExpanded(String groupId) {
+    setState(() {
+      if (_expandedGroupIds.contains(groupId)) {
+        _expandedGroupIds.remove(groupId);
+      } else {
+        _expandedGroupIds.add(groupId);
+      }
+    });
   }
   late final Stream<List<ProductGroupModel>> _groupsStream;
   late final Stream<List<ProductGroupItemModel>> _groupItemsStream;
@@ -131,12 +150,17 @@ class _GroupsScreenState extends State<GroupsScreen> {
   Future<void> _quickAdjustFromGroup(
     ProductModel product,
     num delta,
-    Map<String, String> catMap,
-  ) async {
+    Map<String, String> catMap, {
+    String? lockedCategoryKey,
+  }) async {
     var target = InventoryService.instance.getProductById(product.id) ?? product;
     String? catId;
     String? catName;
-    if (target.hasCategorySplit) {
+    final cleanLocked = ProductGroupItemModel.normalizeCategoryKey(lockedCategoryKey);
+    if (cleanLocked != null && target.hasCategorySplit && target.categoryQuantities.containsKey(cleanLocked)) {
+      catId = cleanLocked;
+      catName = _resolveCategoryLabel(cleanLocked, catMap);
+    } else if (target.hasCategorySplit) {
       final picked = await CategoryStockDialogs.pickCategory(
         context,
         product: target,
@@ -185,12 +209,17 @@ class _GroupsScreenState extends State<GroupsScreen> {
 
   Future<void> _openAddToCartFromGroup(
     ProductModel product,
-    Map<String, String> catMap,
-  ) async {
+    Map<String, String> catMap, {
+    String? lockedCategoryKey,
+  }) async {
     final target = InventoryService.instance.getProductById(product.id) ?? product;
     String? catId;
     String? catName;
-    if (target.hasCategorySplit) {
+    final cleanLocked = ProductGroupItemModel.normalizeCategoryKey(lockedCategoryKey);
+    if (cleanLocked != null && target.hasCategorySplit && target.categoryQuantities.containsKey(cleanLocked)) {
+      catId = cleanLocked;
+      catName = _resolveCategoryLabel(cleanLocked, catMap);
+    } else if (target.hasCategorySplit) {
       final picked = await CategoryStockDialogs.pickCategory(
         context,
         product: target,
@@ -282,32 +311,31 @@ class _GroupsScreenState extends State<GroupsScreen> {
                     builder: (context, itemsSnap) {
                       final allLinks = itemsSnap.data ?? InventoryService.instance.currentProductGroupItems;
 
-                      // Mapeia links por grupo e conta quantos grupos usam cada produto
+                      // Mapeia links por grupo e por produto (para detectar sobreposição real de estoque)
                       final Map<String, List<ProductGroupItemModel>> linksByGroup = {};
-                      final Map<String, List<ProductGroupModel>> groupsByProduct = {};
+                      final Map<String, List<ProductGroupItemModel>> linksByProduct = {};
                       final groupById = {for (final g in allGroups) g.id: g};
 
                       for (final link in allLinks) {
                         final grp = groupById[link.groupId];
                         if (grp == null) continue;
                         (linksByGroup[link.groupId] ??= []).add(link);
-                        final list = groupsByProduct[link.productId] ??= [];
-                        if (!list.any((g) => g.id == grp.id)) list.add(grp);
+                        (linksByProduct[link.productId] ??= []).add(link);
                       }
                       for (final list in linksByGroup.values) {
                         list.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
                       }
 
-                      // Calcula total por grupo para suportar filtro "Abaixo do Mínimo"
+                      // Calcula total por grupo (respeitando vínculos por categoria específica)
                       final Map<String, double> groupTotals = {};
                       int belowMinCount = 0;
                       for (final g in allGroups) {
                         double sum = 0;
                         final seen = <String>{};
                         for (final l in (linksByGroup[g.id] ?? const <ProductGroupItemModel>[])) {
-                          if (!seen.add(l.productId)) continue;
+                          if (!seen.add(l.uniqueLinkKey)) continue;
                           final p = productById[l.productId];
-                          if (p != null && !p.isArchived) sum += p.quantity;
+                          if (p != null && !p.isArchived) sum += l.effectiveQuantityFor(p);
                         }
                         sum = (sum * 1000).roundToDouble() / 1000;
                         groupTotals[g.id] = sum;
@@ -338,6 +366,12 @@ class _GroupsScreenState extends State<GroupsScreen> {
                           if (l.stageLabel != null &&
                               ProductModel.normalizeSearchText(l.stageLabel!).contains(normQuery)) {
                             return true;
+                          }
+                          if (l.hasSpecificCategory) {
+                            final catLabel = _resolveCategoryLabel(l.categoryKey!, catMap);
+                            if (ProductModel.normalizeSearchText(catLabel).contains(normQuery)) {
+                              return true;
+                            }
                           }
                           final p = productById[l.productId];
                           if (p != null && p.matchesSearch(_searchQuery)) return true;
@@ -506,9 +540,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                     ),
                                   )
                                 : ListView.separated(
-                                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
+                                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
                                     itemCount: filteredGroups.length,
-                                    separatorBuilder: (_, _) => const SizedBox(height: 14),
+                                    separatorBuilder: (_, _) => const SizedBox(height: 10),
                                     itemBuilder: (context, index) {
                                       final group = filteredGroups[index];
                                       final links = linksByGroup[group.id] ?? const [];
@@ -517,7 +551,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                         group: group,
                                         links: links,
                                         productById: productById,
-                                        groupsByProduct: groupsByProduct,
+                                        linksByProduct: linksByProduct,
+                                        groupById: groupById,
                                         catMap: catMap,
                                         isHighlighted: isHighlighted,
                                         isMobile: isMobile,
@@ -542,24 +577,54 @@ class _GroupsScreenState extends State<GroupsScreen> {
     required ProductGroupModel group,
     required List<ProductGroupItemModel> links,
     required Map<String, ProductModel> productById,
-    required Map<String, List<ProductGroupModel>> groupsByProduct,
+    required Map<String, List<ProductGroupItemModel>> linksByProduct,
+    required Map<String, ProductGroupModel> groupById,
     required Map<String, String> catMap,
     required bool isHighlighted,
     required bool isMobile,
   }) {
+    final isExpanded = _expandedGroupIds.contains(group.id);
     double totalPotential = 0;
     int sharedItemsCount = 0;
-    final resolvedRows = <({ProductGroupItemModel link, ProductModel product, List<ProductGroupModel> sharedWith})>[];
+    final resolvedRows = <({
+      ProductGroupItemModel link,
+      ProductModel product,
+      double effectiveQty,
+      String? categoryLabel,
+      List<ProductGroupModel> sharedWith,
+    })>[];
 
+    final seenLinkKeys = <String>{};
     for (final link in links) {
+      if (!seenLinkKeys.add(link.uniqueLinkKey)) continue;
       final prod = productById[link.productId];
       if (prod == null || prod.isArchived) continue;
-      totalPotential += prod.quantity;
-      final sharedWith = (groupsByProduct[prod.id] ?? const [])
-          .where((g) => g.id != group.id)
-          .toList();
+      final effectiveQty = link.effectiveQuantityFor(prod);
+      totalPotential += effectiveQty;
+
+      final sharedWith = <ProductGroupModel>[];
+      final seenSharedGroupIds = <String>{};
+      for (final otherLink in (linksByProduct[prod.id] ?? const <ProductGroupItemModel>[])) {
+        if (otherLink.groupId == group.id) continue;
+        if (!link.overlapsStockWith(otherLink)) continue;
+        final otherGrp = groupById[otherLink.groupId];
+        if (otherGrp != null && seenSharedGroupIds.add(otherGrp.id)) {
+          sharedWith.add(otherGrp);
+        }
+      }
       if (sharedWith.isNotEmpty) sharedItemsCount++;
-      resolvedRows.add((link: link, product: prod, sharedWith: sharedWith));
+
+      final categoryLabel = link.hasSpecificCategory
+          ? _resolveCategoryLabel(link.categoryKey!, catMap)
+          : null;
+
+      resolvedRows.add((
+        link: link,
+        product: prod,
+        effectiveQty: effectiveQty,
+        categoryLabel: categoryLabel,
+        sharedWith: sharedWith,
+      ));
     }
     totalPotential = (totalPotential * 1000).roundToDouble() / 1000;
 
@@ -570,462 +635,672 @@ class _GroupsScreenState extends State<GroupsScreen> {
     final isBelowMin = group.isBelowMinStock(totalPotential);
 
     return Card(
+      margin: EdgeInsets.zero,
       elevation: isHighlighted ? 2 : 0,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(
           color: isBelowMin
               ? AppColors.stockZero.withValues(alpha: 0.65)
               : (isHighlighted ? sectorColor : AppColors.border),
-          width: (isHighlighted || isBelowMin) ? 1.8 : 1,
+          width: (isHighlighted || isBelowMin) ? 1.6 : 1,
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Cabeçalho do Grupo com Total Consolidado
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: isBelowMin
-                  ? const Color(0xFFFEF2F2)
-                  : sectorColor.withValues(alpha: 0.06),
-              border: Border(bottom: BorderSide(color: AppColors.border)),
-            ),
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 12,
-              runSpacing: 10,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+          // Cabeçalho compacto do Grupo com seta de expandir/recolher à direita
+          Material(
+            color: isBelowMin
+                ? const Color(0xFFFEF2F2)
+                : sectorColor.withValues(alpha: 0.06),
+            child: InkWell(
+              onTap: () => _toggleGroupExpanded(group.id),
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isMobile ? 10 : 12,
+                  vertical: isMobile ? 8 : 9,
+                ),
+                decoration: BoxDecoration(
+                  border: isExpanded
+                      ? const Border(bottom: BorderSide(color: AppColors.border))
+                      : null,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(9),
-                      decoration: BoxDecoration(
-                        color: sectorColor.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(Icons.workspaces_outlined, color: sectorColor, size: 22),
-                    ),
-                    const SizedBox(width: 12),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: isMobile ? 220 : 460),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    // Esquerda + Ações (responsivo com Wrap interno)
+                    Expanded(
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 10,
+                        runSpacing: 6,
                         children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                group.name,
-                                style: GoogleFonts.inter(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
-                                ),
-                              ),
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                padding: const EdgeInsets.all(7),
                                 decoration: BoxDecoration(
-                                  color: sectorColor.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(6),
+                                  color: sectorColor.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: Text(
-                                  sectorName,
-                                  style: GoogleFonts.inter(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: sectorColor,
-                                  ),
+                                child: Icon(
+                                  Icons.workspaces_outlined,
+                                  color: sectorColor,
+                                  size: 18,
                                 ),
                               ),
-                              if (isBelowMin)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.stockZero,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    'ABAIXO DO MÍNIMO',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                              const SizedBox(width: 10),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: isMobile ? 210 : 440),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 3,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          group.name,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: AppColors.textPrimary,
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 1.5),
+                                          decoration: BoxDecoration(
+                                            color: sectorColor.withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(5),
+                                          ),
+                                          child: Text(
+                                            sectorName,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w700,
+                                              color: sectorColor,
+                                            ),
+                                          ),
+                                        ),
+                                        if (isBelowMin)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 1.5),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.stockZero,
+                                              borderRadius: BorderRadius.circular(5),
+                                            ),
+                                            child: Text(
+                                              'ABAIXO DO MÍNIMO',
+                                              style: GoogleFonts.inter(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
                                     ),
-                                  ),
+                                    if (group.description != null && group.description!.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 1),
+                                        child: Text(
+                                          group.description!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 11.5,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    if (group.minQuantity > 0 ||
+                                        group.suggestedPurchaseQuantity > 0)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 3),
+                                        child: Wrap(
+                                          spacing: 6,
+                                          runSpacing: 3,
+                                          children: [
+                                            if (group.minQuantity > 0)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 6, vertical: 1.5),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white,
+                                                  borderRadius: BorderRadius.circular(5),
+                                                  border: Border.all(color: AppColors.border),
+                                                ),
+                                                child: Text(
+                                                  'Mínimo: ${ProductModel.formatQuantity(group.minQuantity, useThousandSeparator: true)} un',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: isBelowMin
+                                                        ? AppColors.stockZero
+                                                        : AppColors.textSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                            if (group.suggestedPurchaseQuantity > 0)
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 6, vertical: 1.5),
+                                                decoration: BoxDecoration(
+                                                  color: isBelowMin
+                                                      ? const Color(0xFFFEF3C7)
+                                                      : Colors.white,
+                                                  borderRadius: BorderRadius.circular(5),
+                                                  border: Border.all(
+                                                    color: isBelowMin
+                                                        ? const Color(0xFFF59E0B)
+                                                        : AppColors.border,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  'Compra sugerida: ${ProductModel.formatQuantity(group.suggestedPurchaseQuantity, useThousandSeparator: true)} un',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: isBelowMin
+                                                        ? const Color(0xFFB45309)
+                                                        : AppColors.textPrimary,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
                                 ),
+                              ),
                             ],
                           ),
-                          if (group.description != null && group.description!.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Text(
-                                group.description!,
-                                style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
+
+                          // Box Total do Grupo + Ações compactas
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: isBelowMin
+                                        ? AppColors.stockZero.withValues(alpha: 0.5)
+                                        : sectorColor.withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          '${ProductModel.formatQuantity(totalPotential, useThousandSeparator: true)} un',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 16.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: (isBelowMin || totalPotential <= 0)
+                                                ? AppColors.stockZero
+                                                : AppColors.stockNormal,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${resolvedRows.length} item(ns)',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 10,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                          if (group.minQuantity > 0 || group.suggestedPurchaseQuantity > 0)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 5),
-                              child: Wrap(
-                                spacing: 8,
-                                runSpacing: 4,
-                                children: [
-                                  if (group.minQuantity > 0)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(5),
-                                        border: Border.all(color: AppColors.border),
-                                      ),
-                                      child: Text(
-                                        'Mínimo: ${ProductModel.formatQuantity(group.minQuantity, useThousandSeparator: true)} un',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: isBelowMin
-                                              ? AppColors.stockZero
-                                              : AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                  if (group.suggestedPurchaseQuantity > 0)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: isBelowMin
-                                            ? const Color(0xFFFEF3C7)
-                                            : Colors.white,
-                                        borderRadius: BorderRadius.circular(5),
-                                        border: Border.all(
-                                          color: isBelowMin
-                                              ? const Color(0xFFF59E0B)
-                                              : AppColors.border,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        'Compra sugerida: ${ProductModel.formatQuantity(group.suggestedPurchaseQuantity, useThousandSeparator: true)} un',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: isBelowMin
-                                              ? const Color(0xFFB45309)
-                                              : AppColors.textPrimary,
-                                        ),
-                                      ),
-                                    ),
-                                ],
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 6),
+                                  minimumSize: const Size(0, 32),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                                onPressed: () => _openManageGroupItemsDialog(group),
+                                icon: const Icon(Icons.playlist_add, size: 16),
+                                label: Text(
+                                  isMobile ? 'Itens' : 'Gerenciar Itens',
+                                  style: GoogleFonts.inter(
+                                      fontSize: 12, fontWeight: FontWeight.w600),
+                                ),
                               ),
-                            ),
+                              IconButton(
+                                tooltip: 'Editar Grupo',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                onPressed: () =>
+                                    _openCreateOrEditGroupDialog(groupToEdit: group),
+                              ),
+                              IconButton(
+                                tooltip: 'Excluir Grupo',
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                icon: const Icon(Icons.delete_outline,
+                                    size: 18, color: AppColors.stockZero),
+                                onPressed: () => _confirmDeleteGroup(group),
+                              ),
+                            ],
+                          ),
                         ],
                       ),
                     ),
-                  ],
-                ),
-
-                // Box Total do Grupo + Ações
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isBelowMin
-                              ? AppColors.stockZero.withValues(alpha: 0.5)
-                              : sectorColor.withValues(alpha: 0.4),
+                    const SizedBox(width: 4),
+                    // Seta no lado direito para abrir/fechar o grupo
+                    Tooltip(
+                      message: isExpanded ? 'Recolher grupo' : 'Abrir itens do grupo',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => _toggleGroupExpanded(group.id),
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.85),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: sectorColor.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: AnimatedRotation(
+                            turns: isExpanded ? 0.5 : 0.0,
+                            duration: const Duration(milliseconds: 180),
+                            child: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 22,
+                              color: sectorColor,
+                            ),
+                          ),
                         ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            'TOTAL DO GRUPO',
-                            style: GoogleFonts.inter(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.6,
-                              color: isBelowMin ? AppColors.stockZero : sectorColor,
-                            ),
-                          ),
-                          Text(
-                            '${ProductModel.formatQuantity(totalPotential, useThousandSeparator: true)} un',
-                            style: GoogleFonts.inter(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w800,
-                              color: (isBelowMin || totalPotential <= 0)
-                                  ? AppColors.stockZero
-                                  : AppColors.stockNormal,
-                            ),
-                          ),
-                          Text(
-                            '${resolvedRows.length} estado(s)/itens',
-                            style: GoogleFonts.inter(
-                              fontSize: 10.5,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => _openManageGroupItemsDialog(group),
-                      icon: const Icon(Icons.playlist_add, size: 17),
-                      label: Text(isMobile ? 'Itens' : 'Gerenciar Itens'),
-                    ),
-                    IconButton(
-                      tooltip: 'Editar Grupo',
-                      icon: const Icon(Icons.edit_outlined, size: 20),
-                      onPressed: () => _openCreateOrEditGroupDialog(groupToEdit: group),
-                    ),
-                    IconButton(
-                      tooltip: 'Excluir Grupo',
-                      icon: const Icon(Icons.delete_outline, size: 20, color: AppColors.stockZero),
-                      onPressed: () => _confirmDeleteGroup(group),
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
 
-          if (sharedItemsCount > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              color: const Color(0xFFFFFBEB),
-              child: Row(
-                children: [
-                  const Icon(Icons.hub_outlined, size: 15, color: Color(0xFFB45309)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '$sharedItemsCount item(ns) deste grupo (ex: PCI compartilhada) também pertence(m) a outro(s) grupo(s). O saldo é único no estoque.',
-                      style: GoogleFonts.inter(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF92400E),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-          // Lista de Itens / Estados do Grupo
-          if (resolvedRows.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(18),
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline, size: 18, color: AppColors.textMuted),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Nenhum produto vinculado ainda. Clique em "Gerenciar Itens" para adicionar os estados desta placa.',
-                      style: GoogleFonts.inter(fontSize: 12.5, color: AppColors.textSecondary),
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: resolvedRows.length,
-              separatorBuilder: (_, _) => const Divider(height: 1, color: AppColors.border),
-              itemBuilder: (context, idx) {
-                final row = resolvedRows[idx];
-                final prod = row.product;
-                final link = row.link;
-                final code = (prod.internalCode ?? prod.code ?? '').trim();
-
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      // Info do estado/produto
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: isMobile ? 320 : 580),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (link.stageLabel != null && link.stageLabel!.isNotEmpty)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: sectorColor.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    child: Text(
-                                      link.stageLabel!,
-                                      style: GoogleFonts.inter(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: sectorColor,
-                                      ),
-                                    ),
-                                  ),
-                                Text(
-                                  prod.name,
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.textPrimary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 3),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (code.isNotEmpty)
-                                  Text(
-                                    'Cód. Int: $code',
-                                    style: GoogleFonts.robotoMono(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppColors.primaryDark,
-                                    ),
-                                  ),
-                                if (row.sharedWith.isNotEmpty)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFEF3C7),
-                                      borderRadius: BorderRadius.circular(5),
-                                      border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.5)),
-                                    ),
-                                    child: Text(
-                                      'Compartilhada com: ${row.sharedWith.map((g) => g.name).join(", ")}',
-                                      style: GoogleFonts.inter(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: const Color(0xFFB45309),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            if (prod.hasCategorySplit)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 5),
-                                child: Wrap(
-                                  spacing: 5,
-                                  runSpacing: 4,
-                                  children: prod.splitCategoryKeys.map((cid) {
-                                    final cName = ProductModel.isLocalSplitKey(cid)
-                                        ? ProductModel.localSplitName(cid)
-                                        : (catMap[cid] ??
-                                            InventoryService.instance.getCategoryNameById(cid));
-                                    final cQty = prod.quantityForCategory(cid);
-                                    return Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF5F3FF),
-                                        borderRadius: BorderRadius.circular(5),
-                                        border: Border.all(color: const Color(0xFFDDD6FE)),
-                                      ),
-                                      child: Text(
-                                        '$cName: ${ProductModel.formatQuantity(cQty, useThousandSeparator: true)} ${prod.unitSymbol}',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w700,
-                                          color: const Color(0xFF6D28D9),
-                                        ),
-                                      ),
-                                    );
-                                  }).toList(),
-                                ),
-                              ),
-                          ],
+          if (isExpanded) ...[
+            if (sharedItemsCount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                color: const Color(0xFFFFFBEB),
+                child: Row(
+                  children: [
+                    const Icon(Icons.hub_outlined, size: 15, color: Color(0xFFB45309)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$sharedItemsCount item(ns) deste grupo (ex: PCI compartilhada) também pertence(m) a outro(s) grupo(s). O saldo é único no estoque.',
+                        style: GoogleFonts.inter(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF92400E),
                         ),
                       ),
+                    ),
+                  ],
+                ),
+              ),
 
-                      // Saldo individual + controles rápidos
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '${ProductModel.formatQuantity(prod.quantity, useThousandSeparator: true)} ${prod.unitSymbol}',
-                            style: GoogleFonts.inter(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: prod.quantity > 0
-                                  ? AppColors.stockNormal
-                                  : AppColors.stockZero,
-                            ),
+            // Lista de Itens / Estados do Grupo com reordenação por arrastar e soltar
+            if (resolvedRows.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info_outline, size: 18, color: AppColors.textMuted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Nenhum produto vinculado ainda. Clique em "Gerenciar Itens" para adicionar os estados desta placa.',
+                        style: GoogleFonts.inter(fontSize: 12.5, color: AppColors.textSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else ...[
+              if (resolvedRows.length > 1)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  color: AppColors.background,
+                  child: Row(
+                    children: [
+                      const Icon(Icons.drag_indicator_rounded,
+                          size: 14, color: AppColors.textMuted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Arraste os itens para cima ou para baixo para reordenar dentro deste grupo.',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
                           ),
-                          const SizedBox(width: 10),
-                          IconButton(
-                            tooltip: '-1 ${prod.unitSymbol}',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.remove_circle_outline, size: 20),
-                            onPressed: prod.quantity > 0
-                                ? () => _quickAdjustFromGroup(prod, -1, catMap)
-                                : null,
-                          ),
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              minimumSize: const Size(0, 32),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: () => _openAddToCartFromGroup(prod, catMap),
-                            child: Text(
-                              'Pegar...',
-                              style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: '+1 ${prod.unitSymbol}',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.add_circle_outline,
-                                size: 20, color: AppColors.primary),
-                            onPressed: () => _quickAdjustFromGroup(prod, 1, catMap),
-                          ),
-                          IconButton(
-                            tooltip: 'Remover do grupo (mantém no estoque)',
-                            visualDensity: VisualDensity.compact,
-                            icon: const Icon(Icons.link_off, size: 18, color: AppColors.textMuted),
-                            onPressed: () async {
-                              await InventoryService.instance
-                                  .removeProductFromGroup(group.id, prod.id);
-                            },
-                          ),
-                        ],
+                        ),
                       ),
                     ],
                   ),
-                );
-              },
-            ),
+                ),
+              ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                itemCount: resolvedRows.length,
+                onReorderItem: (oldIndex, newIndex) {
+                  if (oldIndex == newIndex) return;
+                  final orderedIds = resolvedRows.map((r) => r.link.id).toList();
+                  final moved = orderedIds.removeAt(oldIndex);
+                  orderedIds.insert(newIndex, moved);
+                  InventoryService.instance.reorderGroupItems(group.id, orderedIds);
+                },
+                itemBuilder: (context, idx) {
+                  final row = resolvedRows[idx];
+                  final prod = row.product;
+                  final link = row.link;
+                  final code = (prod.internalCode ?? prod.code ?? '').trim();
+
+                  final infoColumn = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (link.stageLabel != null && link.stageLabel!.isNotEmpty)
+                            Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: sectorColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                link.stageLabel!,
+                                style: GoogleFonts.inter(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: sectorColor,
+                                ),
+                              ),
+                            ),
+                          if (row.categoryLabel != null)
+                            Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF5F3FF),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: const Color(0xFFC4B5FD)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.label_outline,
+                                      size: 11, color: Color(0xFF6D28D9)),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'Cat.: ${row.categoryLabel!}',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF6D28D9),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          Text(
+                            prod.name,
+                            style: GoogleFonts.inter(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (code.isNotEmpty)
+                            Text(
+                              'Cód. Int: $code',
+                              style: GoogleFonts.robotoMono(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.primaryDark,
+                              ),
+                            ),
+                          if (row.categoryLabel != null)
+                            Text(
+                              '(Contando apenas "${row.categoryLabel}" de ${ProductModel.formatQuantity(prod.quantity, useThousandSeparator: true)} ${prod.unitSymbol} totais)',
+                              style: GoogleFonts.inter(
+                                fontSize: 10.5,
+                                fontStyle: FontStyle.italic,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          if (row.sharedWith.isNotEmpty)
+                            Container(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(
+                                  color: const Color(0xFFF59E0B).withValues(alpha: 0.5),
+                                ),
+                              ),
+                              child: Text(
+                                'Compartilhada com: ${row.sharedWith.map((g) => g.name).join(", ")}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFFB45309),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (prod.hasCategorySplit && !link.hasSpecificCategory)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: Wrap(
+                            spacing: 5,
+                            runSpacing: 4,
+                            children: prod.splitCategoryKeys.map((cid) {
+                              final cName = _resolveCategoryLabel(cid, catMap);
+                              final cQty = prod.quantityForCategory(cid);
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF5F3FF),
+                                  borderRadius: BorderRadius.circular(5),
+                                  border: Border.all(color: const Color(0xFFDDD6FE)),
+                                ),
+                                child: Text(
+                                  '$cName: ${ProductModel.formatQuantity(cQty, useThousandSeparator: true)} ${prod.unitSymbol}',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF6D28D9),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                    ],
+                  );
+
+                  final draggableInfo = isMobile
+                      ? ReorderableDelayedDragStartListener(
+                          index: idx,
+                          child: infoColumn,
+                        )
+                      : ReorderableDragStartListener(
+                          index: idx,
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.grab,
+                            child: infoColumn,
+                          ),
+                        );
+
+                  return Container(
+                    key: ValueKey('group-item-${link.id}'),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: idx > 0
+                          ? const Border(top: BorderSide(color: AppColors.border))
+                          : null,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        // Alça explícita de arrastar (funciona por clique direto no desktop/web e toque no Android)
+                        ReorderableDragStartListener(
+                          index: idx,
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.grab,
+                            child: Tooltip(
+                              message: 'Arrastar para reordenar no grupo',
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 8, top: 4, bottom: 4),
+                                child: Icon(
+                                  Icons.drag_indicator_rounded,
+                                  size: 20,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              ConstrainedBox(
+                                constraints:
+                                    BoxConstraints(maxWidth: isMobile ? 280 : 540),
+                                child: draggableInfo,
+                              ),
+                              // Saldo efetivo + controles rápidos
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${ProductModel.formatQuantity(row.effectiveQty, useThousandSeparator: true)} ${prod.unitSymbol}',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: row.effectiveQty > 0
+                                          ? AppColors.stockNormal
+                                          : AppColors.stockZero,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  IconButton(
+                                    tooltip: '-1 ${prod.unitSymbol}',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.remove_circle_outline, size: 20),
+                                    onPressed: row.effectiveQty > 0
+                                        ? () => _quickAdjustFromGroup(
+                                              prod,
+                                              -1,
+                                              catMap,
+                                              lockedCategoryKey: link.categoryKey,
+                                            )
+                                        : null,
+                                  ),
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 4),
+                                      minimumSize: const Size(0, 32),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed: () => _openAddToCartFromGroup(
+                                      prod,
+                                      catMap,
+                                      lockedCategoryKey: link.categoryKey,
+                                    ),
+                                    child: Text(
+                                      'Pegar...',
+                                      style: GoogleFonts.inter(
+                                          fontSize: 11.5, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '+1 ${prod.unitSymbol}',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.add_circle_outline,
+                                        size: 20, color: AppColors.primary),
+                                    onPressed: () => _quickAdjustFromGroup(
+                                      prod,
+                                      1,
+                                      catMap,
+                                      lockedCategoryKey: link.categoryKey,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Remover do grupo (mantém no estoque)',
+                                    visualDensity: VisualDensity.compact,
+                                    icon: const Icon(Icons.link_off,
+                                        size: 18, color: AppColors.textMuted),
+                                    onPressed: () async {
+                                      await InventoryService.instance.removeProductFromGroup(
+                                        group.id,
+                                        prod.id,
+                                        linkId: link.id,
+                                        categoryKey: link.categoryKey,
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ],
         ],
       ),
     );
@@ -1290,8 +1565,9 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
   bool _onlyGroupSector = true;
   bool _isSaving = false;
 
-  // productId -> stageLabel opcional
+  // uniqueLinkKey ('productId::' ou 'productId::categoryKey') -> stageLabel controller
   final Map<String, TextEditingController> _selectedStageControllers = {};
+  final Map<String, ({String productId, String? categoryKey})> _selectedMeta = {};
   final List<String> _selectedOrder = [];
 
   @override
@@ -1300,8 +1576,11 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
     _onlyGroupSector = widget.group.masterCategory != 'todas';
     final existingLinks = InventoryService.instance.getItemsForGroup(widget.group.id);
     for (final link in existingLinks) {
-      _selectedOrder.add(link.productId);
-      _selectedStageControllers[link.productId] =
+      final key = link.uniqueLinkKey;
+      if (_selectedMeta.containsKey(key)) continue;
+      _selectedOrder.add(key);
+      _selectedMeta[key] = (productId: link.productId, categoryKey: link.categoryKey);
+      _selectedStageControllers[key] =
           TextEditingController(text: link.stageLabel ?? '');
     }
   }
@@ -1315,14 +1594,51 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
     super.dispose();
   }
 
-  void _toggleProduct(String productId) {
+  String _resolveCatName(String categoryKey, Map<String, String> catMap) {
+    if (ProductModel.isLocalSplitKey(categoryKey)) {
+      return ProductModel.localSplitName(categoryKey);
+    }
+    return catMap[categoryKey] ?? InventoryService.instance.getCategoryNameById(categoryKey);
+  }
+
+  bool _isProductSelectedAny(String productId) {
+    return _selectedMeta.values.any((m) => m.productId == productId);
+  }
+
+  void _toggleEntry(String productId, {String? categoryKey}) {
+    final cleanCat = ProductGroupItemModel.normalizeCategoryKey(categoryKey);
+    final key = ProductGroupItemModel.buildUniqueLinkKey(productId, cleanCat);
     setState(() {
-      if (_selectedStageControllers.containsKey(productId)) {
-        _selectedStageControllers.remove(productId)?.dispose();
-        _selectedOrder.remove(productId);
+      if (_selectedMeta.containsKey(key)) {
+        _selectedStageControllers.remove(key)?.dispose();
+        _selectedMeta.remove(key);
+        _selectedOrder.remove(key);
       } else {
-        _selectedOrder.add(productId);
-        _selectedStageControllers[productId] = TextEditingController();
+        // Evita contagem duplicada no mesmo grupo:
+        // - Marcar "Item completo" desmarca categorias individuais desse mesmo produto
+        // - Marcar uma categoria específica desmarca "Item completo" desse mesmo produto
+        if (cleanCat == null) {
+          final keysToRemove = _selectedMeta.entries
+              .where((e) => e.value.productId == productId && e.value.categoryKey != null)
+              .map((e) => e.key)
+              .toList();
+          for (final rk in keysToRemove) {
+            _selectedStageControllers.remove(rk)?.dispose();
+            _selectedMeta.remove(rk);
+            _selectedOrder.remove(rk);
+          }
+        } else {
+          final wholeKey = ProductGroupItemModel.buildUniqueLinkKey(productId, null);
+          if (_selectedMeta.containsKey(wholeKey)) {
+            _selectedStageControllers.remove(wholeKey)?.dispose();
+            _selectedMeta.remove(wholeKey);
+            _selectedOrder.remove(wholeKey);
+          }
+        }
+
+        _selectedOrder.add(key);
+        _selectedMeta[key] = (productId: productId, categoryKey: cleanCat);
+        _selectedStageControllers[key] = TextEditingController();
       }
     });
   }
@@ -1331,10 +1647,15 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
     setState(() => _isSaving = true);
     try {
       final entries = _selectedOrder
-          .map((pid) => (
-                productId: pid,
-                stageLabel: _selectedStageControllers[pid]?.text.trim(),
-              ))
+          .where(_selectedMeta.containsKey)
+          .map((key) {
+            final meta = _selectedMeta[key]!;
+            return GroupItemInput(
+              productId: meta.productId,
+              categoryKey: meta.categoryKey,
+              stageLabel: _selectedStageControllers[key]?.text.trim(),
+            );
+          })
           .toList();
       await InventoryService.instance.setGroupItems(widget.group.id, entries);
       if (mounted) {
@@ -1343,7 +1664,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
           context,
           backgroundColor: AppColors.stockNormal,
           message:
-              'Grupo "${widget.group.name}" atualizado com ${entries.length} item(ns)!',
+              'Grupo "${widget.group.name}" atualizado com ${entries.length} vínculo(s)!',
         );
       }
     } finally {
@@ -1354,8 +1675,12 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
   @override
   Widget build(BuildContext context) {
     final allActive = InventoryService.instance.activeProducts;
+    final catMap = {
+      for (final c in InventoryService.instance.currentCategories) c.id: c.name,
+    };
+
     final filtered = allActive.where((p) {
-      if (_selectedStageControllers.containsKey(p.id)) {
+      if (_isProductSelectedAny(p.id)) {
         if (_searchQuery.trim().isEmpty) return true;
         return p.matchesSearch(_searchQuery);
       }
@@ -1371,8 +1696,8 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
 
     // Selecionados primeiro para facilitar revisão e rótulo do estado
     filtered.sort((a, b) {
-      final aSel = _selectedStageControllers.containsKey(a.id);
-      final bSel = _selectedStageControllers.containsKey(b.id);
+      final aSel = _isProductSelectedAny(a.id);
+      final bSel = _isProductSelectedAny(b.id);
       if (aSel != bSel) return aSel ? -1 : 1;
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
@@ -1388,7 +1713,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 680, maxHeight: 720),
+        constraints: const BoxConstraints(maxWidth: 700, maxHeight: 740),
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(
@@ -1407,7 +1732,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                           style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w800),
                         ),
                         Text(
-                          'Marque os estados da placa ou PCIs compartilhadas (${_selectedOrder.length} selecionado(s))',
+                          'Marque os itens inteiros ou categorias específicas de itens divididos (${_selectedOrder.length} selecionado(s))',
                           style: GoogleFonts.inter(fontSize: 12, color: AppColors.textSecondary),
                         ),
                       ],
@@ -1428,7 +1753,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                       onChanged: (v) => setState(() => _searchQuery = v),
                       decoration: InputDecoration(
                         isDense: true,
-                        hintText: 'Pesquisar placa, PCI, código interno...',
+                        hintText: 'Pesquisar placa, PCI, categoria ou código interno...',
                         prefixIcon: const Icon(Icons.search, size: 19),
                         suffixIcon: _searchQuery.isNotEmpty
                             ? IconButton(
@@ -1475,14 +1800,27 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                               const Divider(height: 1, color: AppColors.border),
                           itemBuilder: (context, idx) {
                             final p = visibleList[idx];
-                            final isSelected = _selectedStageControllers.containsKey(p.id);
-                            final otherGroups = InventoryService.instance
-                                .getSharedGroupsForProduct(p.id, excludeGroupId: widget.group.id);
+                            final wholeKey =
+                                ProductGroupItemModel.buildUniqueLinkKey(p.id, null);
+                            final isWholeSelected = _selectedMeta.containsKey(wholeKey);
+                            final isAnySelected = _isProductSelectedAny(p.id);
+                            final otherGroupsWhole = InventoryService.instance
+                                .getSharedGroupsForProduct(
+                              p.id,
+                              excludeGroupId: widget.group.id,
+                            );
                             final code = (p.internalCode ?? p.code ?? '').trim();
+                            final sectorLabels = p.masterCategories
+                                .map((m) => InventoryService.instance.getMasterCategoryName(m))
+                                .join(', ');
+                            final catNames = p.categoryIds
+                                .map((cid) => _resolveCatName(cid, catMap))
+                                .where((n) => n.isNotEmpty)
+                                .toList();
 
                             return Container(
-                              color: isSelected
-                                  ? groupSectorColor.withValues(alpha: 0.06)
+                              color: isAnySelected
+                                  ? groupSectorColor.withValues(alpha: 0.05)
                                   : Colors.white,
                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                               child: Column(
@@ -1491,24 +1829,33 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                                   Row(
                                     children: [
                                       Checkbox(
-                                        value: isSelected,
-                                        onChanged: (_) => _toggleProduct(p.id),
+                                        value: isWholeSelected,
+                                        onChanged: (_) => _toggleEntry(p.id),
                                       ),
                                       Expanded(
                                         child: InkWell(
-                                          onTap: () => _toggleProduct(p.id),
+                                          onTap: () => _toggleEntry(p.id),
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Text(
-                                                p.name,
-                                                style: GoogleFonts.inter(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      p.hasCategorySplit
+                                                          ? '${p.name} (Item completo)'
+                                                          : p.name,
+                                                      style: GoogleFonts.inter(
+                                                        fontSize: 13,
+                                                        fontWeight: FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                               Wrap(
                                                 spacing: 8,
+                                                runSpacing: 2,
                                                 children: [
                                                   if (code.isNotEmpty)
                                                     Text(
@@ -1519,16 +1866,33 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                                                       ),
                                                     ),
                                                   Text(
-                                                    'Estoque: ${ProductModel.formatQuantity(p.quantity, useThousandSeparator: true)} ${p.unitSymbol}',
+                                                    'Estoque${p.hasCategorySplit ? " total" : ""}: ${ProductModel.formatQuantity(p.quantity, useThousandSeparator: true)} ${p.unitSymbol}',
                                                     style: GoogleFonts.inter(
                                                       fontSize: 11.5,
                                                       fontWeight: FontWeight.w600,
                                                       color: AppColors.textSecondary,
                                                     ),
                                                   ),
-                                                  if (otherGroups.isNotEmpty)
+                                                  if (sectorLabels.isNotEmpty)
                                                     Text(
-                                                      '• Também em: ${otherGroups.map((g) => g.name).join(", ")}',
+                                                      '• $sectorLabels',
+                                                      style: GoogleFonts.inter(
+                                                        fontSize: 11,
+                                                        color: AppColors.textMuted,
+                                                      ),
+                                                    ),
+                                                  if (!p.hasCategorySplit && catNames.isNotEmpty)
+                                                    Text(
+                                                      '• Cat: ${catNames.join(", ")}',
+                                                      style: GoogleFonts.inter(
+                                                        fontSize: 11,
+                                                        color: AppColors.primaryDark,
+                                                      ),
+                                                    ),
+                                                  if (!p.hasCategorySplit &&
+                                                      otherGroupsWhole.isNotEmpty)
+                                                    Text(
+                                                      '• Também em: ${otherGroupsWhole.map((g) => g.name).join(", ")}',
                                                       style: GoogleFonts.inter(
                                                         fontSize: 11,
                                                         fontWeight: FontWeight.w600,
@@ -1543,11 +1907,11 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                                       ),
                                     ],
                                   ),
-                                  if (isSelected)
+                                  if (isWholeSelected)
                                     Padding(
                                       padding: const EdgeInsets.only(left: 44, top: 6, right: 8),
                                       child: TextField(
-                                        controller: _selectedStageControllers[p.id],
+                                        controller: _selectedStageControllers[wholeKey],
                                         decoration: const InputDecoration(
                                           isDense: true,
                                           labelText: 'Rótulo do estado neste grupo (opcional)',
@@ -1557,6 +1921,153 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                                         ),
                                       ),
                                     ),
+
+                                  // Para itens com estoque dividido por categoria: permite escolher cada categoria separadamente!
+                                  if (p.hasCategorySplit) ...[
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      margin: const EdgeInsets.only(left: 34, right: 4),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFAF5FF),
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: const Color(0xFFE9D5FF)),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Ou vincule apenas categoria(s) específica(s) deste item (conta só o saldo da categoria marcada):',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: const Color(0xFF6D28D9),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          ...p.splitCategoryKeys.map((catKey) {
+                                            final catLinkKey =
+                                                ProductGroupItemModel.buildUniqueLinkKey(
+                                                    p.id, catKey);
+                                            final isCatSel =
+                                                _selectedMeta.containsKey(catLinkKey);
+                                            final catLabel = _resolveCatName(catKey, catMap);
+                                            final catQty = p.quantityForCategory(catKey);
+                                            final otherGroupsForCat = InventoryService.instance
+                                                .getSharedGroupsForProduct(
+                                              p.id,
+                                              excludeGroupId: widget.group.id,
+                                              categoryKey: catKey,
+                                            );
+
+                                            return Padding(
+                                              padding: const EdgeInsets.only(top: 2),
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      SizedBox(
+                                                        width: 30,
+                                                        height: 28,
+                                                        child: Checkbox(
+                                                          visualDensity: VisualDensity.compact,
+                                                          activeColor: const Color(0xFF7C3AED),
+                                                          value: isCatSel,
+                                                          onChanged: (_) => _toggleEntry(
+                                                            p.id,
+                                                            categoryKey: catKey,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      Expanded(
+                                                        child: InkWell(
+                                                          onTap: () => _toggleEntry(
+                                                            p.id,
+                                                            categoryKey: catKey,
+                                                          ),
+                                                          child: Wrap(
+                                                            spacing: 6,
+                                                            runSpacing: 2,
+                                                            crossAxisAlignment:
+                                                                WrapCrossAlignment.center,
+                                                            children: [
+                                                              Text(
+                                                                catLabel,
+                                                                style: GoogleFonts.inter(
+                                                                  fontSize: 12,
+                                                                  fontWeight: FontWeight.w700,
+                                                                  color: const Color(0xFF5B21B6),
+                                                                ),
+                                                              ),
+                                                              Container(
+                                                                padding:
+                                                                    const EdgeInsets.symmetric(
+                                                                        horizontal: 6,
+                                                                        vertical: 1),
+                                                                decoration: BoxDecoration(
+                                                                  color: Colors.white,
+                                                                  borderRadius:
+                                                                      BorderRadius.circular(5),
+                                                                  border: Border.all(
+                                                                    color:
+                                                                        const Color(0xFFDDD6FE),
+                                                                  ),
+                                                                ),
+                                                                child: Text(
+                                                                  '${ProductModel.formatQuantity(catQty, useThousandSeparator: true)} ${p.unitSymbol}',
+                                                                  style: GoogleFonts.inter(
+                                                                    fontSize: 11,
+                                                                    fontWeight: FontWeight.w700,
+                                                                    color: catQty > 0
+                                                                        ? AppColors.stockNormal
+                                                                        : AppColors.stockZero,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              if (otherGroupsForCat.isNotEmpty)
+                                                                Text(
+                                                                  '• Também em: ${otherGroupsForCat.map((g) => g.name).join(", ")}',
+                                                                  style: GoogleFonts.inter(
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: FontWeight.w600,
+                                                                    color:
+                                                                        const Color(0xFFB45309),
+                                                                  ),
+                                                                ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  if (isCatSel)
+                                                    Padding(
+                                                      padding: const EdgeInsets.only(
+                                                          left: 30, top: 4, bottom: 4),
+                                                      child: TextField(
+                                                        controller:
+                                                            _selectedStageControllers[catLinkKey],
+                                                        decoration: const InputDecoration(
+                                                          isDense: true,
+                                                          labelText:
+                                                              'Rótulo do estado para esta categoria (opcional)',
+                                                          hintText:
+                                                              'Ex: Revisar, Só SMD, Pronta...',
+                                                          contentPadding: EdgeInsets.symmetric(
+                                                              horizontal: 10, vertical: 7),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             );
@@ -1584,7 +2095,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
                   ElevatedButton.icon(
                     onPressed: _isSaving ? null : _save,
                     icon: const Icon(Icons.check, size: 18),
-                    label: Text('Salvar (${_selectedOrder.length} itens)'),
+                    label: Text('Salvar (${_selectedOrder.length} vínculo(s))'),
                   ),
                 ],
               ),

@@ -42,10 +42,18 @@ CREATE TABLE IF NOT EXISTS public.product_group_items (
     group_id UUID NOT NULL REFERENCES public.product_groups(id) ON DELETE CASCADE,
     product_id UUID NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
     stage_label TEXT,
+    category_key TEXT NOT NULL DEFAULT '',
     sort_order INTEGER NOT NULL DEFAULT 0,
-    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
-    CONSTRAINT unique_group_product UNIQUE (group_id, product_id)
+    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
+
+-- Migração Segura: suporta vincular categorias específicas de um item dividido a grupos diferentes
+ALTER TABLE public.product_group_items
+    ADD COLUMN IF NOT EXISTS category_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.product_group_items
+    DROP CONSTRAINT IF EXISTS unique_group_product;
+CREATE UNIQUE INDEX IF NOT EXISTS unique_group_product_category
+    ON public.product_group_items (group_id, product_id, category_key);
 
 CREATE INDEX IF NOT EXISTS idx_product_group_items_group_id
     ON public.product_group_items (group_id);

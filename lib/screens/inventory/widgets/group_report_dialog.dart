@@ -20,11 +20,15 @@ import 'sector_report_dialog.dart';
 class GroupReportItemRow {
   final ProductGroupItemModel link;
   final ProductModel product;
+  final double effectiveQuantity;
+  final String? categoryLabel;
   final List<String> sharedGroupNames;
 
   const GroupReportItemRow({
     required this.link,
     required this.product,
+    required this.effectiveQuantity,
+    this.categoryLabel,
     required this.sharedGroupNames,
   });
 }
@@ -84,13 +88,12 @@ class GroupReportDialog extends StatefulWidget {
     final groupById = {for (final g in groups) g.id: g};
 
     final Map<String, List<ProductGroupItemModel>> linksByGroup = {};
-    final Map<String, List<ProductGroupModel>> groupsByProduct = {};
+    final Map<String, List<ProductGroupItemModel>> linksByProduct = {};
     for (final link in groupItems) {
       final grp = groupById[link.groupId];
       if (grp == null) continue;
       (linksByGroup[link.groupId] ??= []).add(link);
-      final list = groupsByProduct[link.productId] ??= [];
-      if (!list.any((g) => g.id == grp.id)) list.add(grp);
+      (linksByProduct[link.productId] ??= []).add(link);
     }
     for (final list in linksByGroup.values) {
       list.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
@@ -111,20 +114,37 @@ class GroupReportDialog extends StatefulWidget {
       final links = linksByGroup[group.id] ?? const [];
       double totalQty = 0;
       final List<GroupReportItemRow> itemRows = [];
-      final seenProdIds = <String>{};
+      final seenKeys = <String>{};
 
       for (final link in links) {
-        if (!seenProdIds.add(link.productId)) continue;
+        if (!seenKeys.add(link.uniqueLinkKey)) continue;
         final prod = productById[link.productId];
         if (prod == null || prod.isArchived) continue;
-        totalQty += prod.quantity;
-        final sharedNames = (groupsByProduct[prod.id] ?? const [])
-            .where((g) => g.id != group.id)
-            .map((g) => g.name)
-            .toList();
+        final effQty = link.effectiveQuantityFor(prod);
+        totalQty += effQty;
+
+        final sharedNames = <String>[];
+        final seenShared = <String>{};
+        for (final otherLink in (linksByProduct[prod.id] ?? const <ProductGroupItemModel>[])) {
+          if (otherLink.groupId == group.id) continue;
+          if (!link.overlapsStockWith(otherLink)) continue;
+          final otherGrp = groupById[otherLink.groupId];
+          if (otherGrp != null && seenShared.add(otherGrp.id)) {
+            sharedNames.add(otherGrp.name);
+          }
+        }
+
+        final String? categoryLabel = link.hasSpecificCategory
+            ? (ProductModel.isLocalSplitKey(link.categoryKey!)
+                ? ProductModel.localSplitName(link.categoryKey!)
+                : InventoryService.instance.getCategoryNameById(link.categoryKey!))
+            : null;
+
         itemRows.add(GroupReportItemRow(
           link: link,
           product: prod,
+          effectiveQuantity: effQty,
+          categoryLabel: categoryLabel,
           sharedGroupNames: sharedNames,
         ));
       }
@@ -202,12 +222,17 @@ class _GroupReportDialogState extends State<GroupReportDialog> {
 
   String _formatItemDetailsForPdf(GroupReportItemRow row) {
     final parts = <String>[row.product.name];
+    if (row.categoryLabel != null) {
+      parts.add('[Categoria: ${row.categoryLabel}]');
+    }
     if (row.sharedGroupNames.isNotEmpty) {
       parts.add('[Compartilhada: ${row.sharedGroupNames.join(", ")}]');
     }
-    if (row.product.hasCategorySplit) {
+    if (!row.link.hasSpecificCategory && row.product.hasCategorySplit) {
       final splits = row.product.splitCategoryKeys.map((cid) {
-        final cName = InventoryService.instance.getCategoryNameById(cid);
+        final cName = ProductModel.isLocalSplitKey(cid)
+            ? ProductModel.localSplitName(cid)
+            : InventoryService.instance.getCategoryNameById(cid);
         final cQty = ProductModel.formatQuantity(row.product.quantityForCategory(cid));
         return '$cName: $cQty';
       }).join(' | ');
@@ -378,7 +403,7 @@ class _GroupReportDialogState extends State<GroupReportDialog> {
                             _sanitizePdfText(stage.isEmpty ? '-' : stage),
                             _sanitizePdfText(code.isEmpty ? '-' : code),
                             _formatItemDetailsForPdf(row),
-                            '${ProductModel.formatQuantity(row.product.quantity, useThousandSeparator: true)} ${row.product.unitSymbol}',
+                            '${ProductModel.formatQuantity(row.effectiveQuantity, useThousandSeparator: true)} ${row.product.unitSymbol}',
                           ];
                         }).toList(),
                         border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.4),
@@ -494,8 +519,10 @@ class _GroupReportDialogState extends State<GroupReportDialog> {
         for (final row in entry.items) {
           final stage = (row.link.stageLabel ?? '-').replaceAll(';', ',');
           final code = (row.product.internalCode ?? row.product.code ?? '-').trim().replaceAll(';', ',');
-          final prodName = row.product.name.replaceAll(';', ',');
-          final prodQty = '${ProductModel.formatQuantity(row.product.quantity)} ${row.product.unitSymbol}';
+          final prodName = row.categoryLabel != null
+              ? '${row.product.name} [Categoria: ${row.categoryLabel}]'.replaceAll(';', ',')
+              : row.product.name.replaceAll(';', ',');
+          final prodQty = '${ProductModel.formatQuantity(row.effectiveQuantity)} ${row.product.unitSymbol}';
           final obs = row.sharedGroupNames.isNotEmpty
               ? 'Compartilhada com: ${row.sharedGroupNames.join(", ").replaceAll(";", ",")}'
               : '';
@@ -991,9 +1018,13 @@ class _GroupReportDialogState extends State<GroupReportDialog> {
                                                             ],
                                                             Expanded(
                                                               child: Text(
-                                                                row.sharedGroupNames.isNotEmpty
-                                                                    ? '${row.product.name} [Compartilhada: ${row.sharedGroupNames.join(", ")}]'
-                                                                    : row.product.name,
+                                                                [
+                                                                  row.product.name,
+                                                                  if (row.categoryLabel != null)
+                                                                    '[Cat.: ${row.categoryLabel}]',
+                                                                  if (row.sharedGroupNames.isNotEmpty)
+                                                                    '[Compartilhada: ${row.sharedGroupNames.join(", ")}]',
+                                                                ].join(' '),
                                                                 style: GoogleFonts.inter(
                                                                   fontSize: 12,
                                                                   color: AppColors.textPrimary,
@@ -1002,11 +1033,11 @@ class _GroupReportDialogState extends State<GroupReportDialog> {
                                                             ),
                                                             const SizedBox(width: 8),
                                                             Text(
-                                                              '${ProductModel.formatQuantity(row.product.quantity, useThousandSeparator: true)} ${row.product.unitSymbol}',
+                                                              '${ProductModel.formatQuantity(row.effectiveQuantity, useThousandSeparator: true)} ${row.product.unitSymbol}',
                                                               style: GoogleFonts.inter(
                                                                 fontSize: 12,
                                                                 fontWeight: FontWeight.w700,
-                                                                color: row.product.quantity > 0
+                                                                color: row.effectiveQuantity > 0
                                                                     ? AppColors.stockNormal
                                                                     : AppColors.stockZero,
                                                               ),

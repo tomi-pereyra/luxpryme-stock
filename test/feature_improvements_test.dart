@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:luxpryme_stock/core/widgets/horizontal_wheel_scroll.dart';
 import 'package:luxpryme_stock/data/models/product_model.dart';
 import 'package:luxpryme_stock/data/models/category_model.dart';
 import 'package:luxpryme_stock/data/models/master_category_model.dart';
@@ -2211,6 +2213,232 @@ void main() {
 
       // Limpeza do PIN criado no teste
       await service.deleteOperatorPin(afterDelete.id);
+    });
+  });
+
+  group('Grupos: categorias específicas, reordenação e setas horizontais Web/Win7', () {
+    test('Categoria específica de item dividido conta apenas seu saldo em cada grupo e sem falso compartilhamento', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      final catRev = await service.createCategory(
+        name: 'Cat Rev Grupo',
+        masterCategories: ['eletronica'],
+      );
+      final catPth = await service.createCategory(
+        name: 'Cat PTH Grupo',
+        masterCategories: ['eletronica'],
+      );
+      final localKey = ProductModel.localSplitKey('Lote Especial');
+
+      final splitProduct = ProductModel(
+        id: 'prod-split-grp',
+        name: 'Placa Base Multiuso',
+        internalCode: 'PBM-01',
+        masterCategories: ['eletronica'],
+        categoryIds: [catRev.id, catPth.id],
+        quantity: 1000,
+        categoryQuantities: {
+          catRev.id: 500,
+          catPth.id: 300,
+          localKey: 200,
+        },
+      );
+      await service.createProduct(splitProduct);
+
+      final grpA = await service.createProductGroup(
+        name: 'Grupo Placa A Cat',
+        masterCategory: 'eletronica',
+        minQuantity: 600,
+        suggestedPurchaseQuantity: 200,
+        initialEntries: [
+          GroupItemInput(
+            productId: splitProduct.id,
+            categoryKey: catRev.id,
+            stageLabel: 'Revisão',
+          ),
+        ],
+      );
+      final grpB = await service.createProductGroup(
+        name: 'Grupo Placa B Cat',
+        masterCategory: 'eletronica',
+        minQuantity: 250,
+        initialEntries: [
+          GroupItemInput(
+            productId: splitProduct.id,
+            categoryKey: catPth.id,
+            stageLabel: 'PTH',
+          ),
+        ],
+      );
+      final grpC = await service.createProductGroup(
+        name: 'Grupo Placa C Local',
+        masterCategory: 'eletronica',
+        initialEntries: [
+          GroupItemInput(
+            productId: splitProduct.id,
+            categoryKey: localKey,
+          ),
+        ],
+      );
+
+      // Cada grupo contabiliza SOMENTE a sua categoria (não soma os 1000 totais em cada grupo!)
+      expect(service.computeGroupTotalQuantity(grpA.id), equals(500));
+      expect(service.computeGroupTotalQuantity(grpB.id), equals(300));
+      expect(service.computeGroupTotalQuantity(grpC.id), equals(200));
+
+      // Categorias diferentes do mesmo item NÃO acusam compartilhamento entre si
+      expect(
+        service.getSharedGroupsForProduct(
+          splitProduct.id,
+          excludeGroupId: grpA.id,
+          categoryKey: catRev.id,
+        ),
+        isEmpty,
+      );
+
+      // Relatório detalhado respeita a contagem por categoria e o filtro de estoque mínimo
+      final reportEntries = GroupReportDialog.buildReportEntries(
+        groups: [grpA, grpB, grpC],
+        groupItems: service.currentProductGroupItems,
+        products: service.currentProducts,
+        sectorId: 'eletronica',
+        onlyBelowMin: false,
+      );
+      final repA = reportEntries.firstWhere((e) => e.group.id == grpA.id);
+      final repB = reportEntries.firstWhere((e) => e.group.id == grpB.id);
+      final repC = reportEntries.firstWhere((e) => e.group.id == grpC.id);
+      expect(repA.totalQuantity, equals(500));
+      expect(repA.isBelowMin, isTrue); // 500 < 600
+      expect(repA.items.single.effectiveQuantity, equals(500));
+      expect(repA.items.single.categoryLabel, equals('Cat Rev Grupo'));
+      expect(repA.items.single.sharedGroupNames, isEmpty);
+
+      expect(repB.totalQuantity, equals(300));
+      expect(repB.isBelowMin, isFalse); // 300 >= 250
+      expect(repB.items.single.effectiveQuantity, equals(300));
+
+      expect(repC.totalQuantity, equals(200));
+      expect(repC.items.single.categoryLabel, equals('Lote Especial'));
+
+      // Fallback de compatibilidade de stage_label (`[[cat:...]]`) faz round-trip perfeito
+      final originalLink = service.getItemsForGroup(grpA.id).single;
+      final fallbackStage = originalLink.encodeStageLabelForFallback();
+      final decodedLink = ProductGroupItemModel.fromMap({
+        'id': originalLink.id,
+        'group_id': originalLink.groupId,
+        'product_id': originalLink.productId,
+        'stage_label': fallbackStage,
+        'sort_order': 0,
+      });
+      expect(decodedLink.categoryKey, equals(catRev.id));
+      expect(decodedLink.stageLabel, equals('Revisão'));
+
+      await service.deleteProductGroup(grpA.id);
+      await service.deleteProductGroup(grpB.id);
+      await service.deleteProductGroup(grpC.id);
+    });
+
+    test('reorderGroupItems reordena itens dentro do grupo e persiste sortOrder', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      const p1 = ProductModel(
+        id: 'reord-p1',
+        name: 'Estado 1 - PCI',
+        internalCode: 'R-01',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 10,
+      );
+      const p2 = ProductModel(
+        id: 'reord-p2',
+        name: 'Estado 2 - SMD',
+        internalCode: 'R-02',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 20,
+      );
+      const p3 = ProductModel(
+        id: 'reord-p3',
+        name: 'Estado 3 - Pronta',
+        internalCode: 'R-03',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 30,
+      );
+      await service.createProduct(p1);
+      await service.createProduct(p2);
+      await service.createProduct(p3);
+
+      final grp = await service.createProductGroup(
+        name: 'Grupo Reordenacao Teste',
+        masterCategory: 'eletronica',
+        initialEntries: [
+          GroupItemInput(productId: p1.id, stageLabel: 'PCI'),
+          GroupItemInput(productId: p2.id, stageLabel: 'SMD'),
+          GroupItemInput(productId: p3.id, stageLabel: 'Pronta'),
+        ],
+      );
+
+      final before = service.getItemsForGroup(grp.id);
+      expect(before.map((l) => l.productId).toList(), equals([p1.id, p2.id, p3.id]));
+
+      // Move o 3º item para a 1ª posição
+      await service.reorderGroupItems(grp.id, [before[2].id, before[0].id, before[1].id]);
+
+      final after = service.getItemsForGroup(grp.id);
+      expect(after.map((l) => l.productId).toList(), equals([p3.id, p1.id, p2.id]));
+      expect(after.map((l) => l.sortOrder).toList(), equals([0, 1, 2]));
+
+      await service.deleteProductGroup(grp.id);
+    });
+
+    testWidgets('HorizontalWheelScroll exibe setas direita/esquerda na versão Web/Win7 e desloca ao clicar', (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 300,
+              height: 48,
+              child: HorizontalWheelScroll(
+                controller: controller,
+                forceShowArrows: true,
+                builder: (context, ctrl) => ListView.builder(
+                  controller: ctrl,
+                  scrollDirection: Axis.horizontal,
+                  itemCount: 20,
+                  itemBuilder: (_, i) => Container(
+                    width: 80,
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Center(child: Text('Item $i')),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Aguarda callback de métricas pós-frame
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+      expect(controller.offset, equals(0.0));
+
+      // Clica na seta direita -> desloca para a direita
+      await tester.tap(find.byIcon(Icons.chevron_right_rounded));
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(0.0));
+
+      // Clica na seta esquerda -> volta ao início
+      await tester.tap(find.byIcon(Icons.chevron_left_rounded));
+      await tester.pumpAndSettle();
+      expect(controller.offset, equals(0.0));
     });
   });
 }

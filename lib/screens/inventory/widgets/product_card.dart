@@ -640,16 +640,27 @@ class ProductCard extends StatelessWidget {
             // Etiquetas clicáveis de Grupos de Placas / Itens (N:N) e Insumos (BOM)
             Builder(
               builder: (context) {
-                final groups = <ProductGroupModel>[];
-                final seenGroupIds = <String>{};
+                final groupBadges = <({ProductGroupModel group, String? categoryLabel})>[];
+                final seenBadgeKeys = <String>{};
                 final sourceIds = product.hasSeparateSectorStocks
                     ? product.splitStocks.map((s) => s.id)
                     : [product.id];
                 int bomCount = 0;
                 ProductModel? bomOwner;
                 for (final pid in sourceIds) {
-                  for (final g in InventoryService.instance.getGroupsForProduct(pid)) {
-                    if (seenGroupIds.add(g.id)) groups.add(g);
+                  for (final entry in InventoryService.instance.getGroupLinksForProduct(pid)) {
+                    final catKey = entry.link.categoryKey;
+                    final badgeKey = '${entry.group.id}::${catKey ?? ""}';
+                    if (seenBadgeKeys.add(badgeKey)) {
+                      String? catLabel;
+                      if (catKey != null && catKey.trim().isNotEmpty) {
+                        catLabel = ProductModel.isLocalSplitKey(catKey)
+                            ? ProductModel.localSplitName(catKey)
+                            : (categoryNameMap?[catKey] ??
+                                InventoryService.instance.getCategoryNameById(catKey));
+                      }
+                      groupBadges.add((group: entry.group, categoryLabel: catLabel));
+                    }
                   }
                   final items = InventoryService.instance.getBomItemsForProduct(pid);
                   if (items.isNotEmpty) {
@@ -659,7 +670,7 @@ class ProductCard extends StatelessWidget {
                         : product;
                   }
                 }
-                if (groups.isEmpty && bomCount == 0) return const SizedBox.shrink();
+                if (groupBadges.isEmpty && bomCount == 0) return const SizedBox.shrink();
 
                 return Padding(
                   padding: const EdgeInsets.only(top: 6),
@@ -667,12 +678,16 @@ class ProductCard extends StatelessWidget {
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      ...groups.map((grp) {
+                      ...groupBadges.map((badge) {
+                        final grp = badge.group;
                         final grpColor = grp.masterCategory == 'todas'
                             ? AppColors.primary
                             : InventoryService.instance
                                 .getMasterCategoryById(grp.masterCategory)
                                 .color;
+                        final labelText = badge.categoryLabel != null
+                            ? 'Grupo: ${grp.name} (${badge.categoryLabel})'
+                            : 'Grupo: ${grp.name}';
                         return InkWell(
                           onTap: onOpenGroup != null ? () => onOpenGroup!(grp) : null,
                           borderRadius: BorderRadius.circular(6),
@@ -689,7 +704,7 @@ class ProductCard extends StatelessWidget {
                                 Icon(Icons.workspaces_outlined, size: 11, color: grpColor),
                                 const SizedBox(width: 4),
                                 Text(
-                                  'Grupo: ${grp.name}',
+                                  labelText,
                                   style: GoogleFonts.inter(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w700,
