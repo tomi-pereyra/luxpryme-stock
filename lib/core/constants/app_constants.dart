@@ -21,4 +21,5 @@ class AppConstants {
   static const String tableProductGroups = 'product_groups';
   static const String tableProductGroupItems = 'product_group_items';
   static const String tableProductBomItems = 'product_bom_items';
+  static const String tableProductSubstitutes = 'product_substitutes';
 }

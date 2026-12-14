@@ -12,6 +12,7 @@ import '../models/operator_pin_model.dart';
 import '../models/product_bom_item_model.dart';
 import '../models/product_group_model.dart';
 import '../models/product_model.dart';
+import '../models/product_substitute_model.dart';
 import '../models/stock_conflict_model.dart';
 import '../models/stock_movement_model.dart';
 import 'local_cache_service.dart';
@@ -91,6 +92,7 @@ class InventoryService {
   List<ProductGroupModel> _productGroups = [];
   List<ProductGroupItemModel> _productGroupItems = [];
   List<ProductBomItemModel> _bomItems = [];
+  List<ProductSubstituteModel> _productSubstitutes = [];
 
   final _categoriesStreamController =
       StreamController<List<CategoryModel>>.broadcast();
@@ -112,10 +114,13 @@ class InventoryService {
       StreamController<List<ProductGroupItemModel>>.broadcast();
   final _bomItemsStreamController =
       StreamController<List<ProductBomItemModel>>.broadcast();
+  final _productSubstitutesStreamController =
+      StreamController<List<ProductSubstituteModel>>.broadcast();
 
   Map<String, List<ProductGroupModel>>? _groupsByProductIdCache;
   Map<String, List<ProductGroupItemModel>>? _itemsByGroupIdCache;
   Map<String, List<ProductBomItemModel>>? _bomByParentIdCache;
+  Map<String, List<ProductSubstituteModel>>? _substitutesByPrimaryIdCache;
 
   void _invalidateGroupCaches() {
     _groupsByProductIdCache = null;
@@ -124,6 +129,10 @@ class InventoryService {
 
   void _invalidateBomCache() {
     _bomByParentIdCache = null;
+  }
+
+  void _invalidateSubstitutesCache() {
+    _substitutesByPrimaryIdCache = null;
   }
 
   /// Resolve nome da categoria por ID (suporta categorias normais e particulares '__local__:')
@@ -351,11 +360,21 @@ class InventoryService {
         }
       }
 
+      final cachedSubstitutes = await LocalCacheService.instance.loadProductSubstitutes();
+      if (cachedSubstitutes != null && cachedSubstitutes.isNotEmpty) {
+        _productSubstitutes = cachedSubstitutes;
+        _invalidateSubstitutesCache();
+        if (!_productSubstitutesStreamController.isClosed) {
+          _productSubstitutesStreamController.add(List.unmodifiable(_productSubstitutes));
+        }
+      }
+
       _isCacheLoaded = true;
       if (!_isLocalMode && _client != null) {
         unawaited(fetchOperatorPins());
         unawaited(fetchProductGroups());
         unawaited(fetchBomItems());
+        unawaited(fetchProductSubstitutes());
       }
     } catch (e) {
       debugPrint('Aviso ao inicializar cache local persistente: $e');
@@ -1796,6 +1815,7 @@ class InventoryService {
       fetchOperatorPins(),
       fetchProductGroups(),
       fetchBomItems(),
+      fetchProductSubstitutes(),
     ]);
 
     // 4. Baixa o catálogo completo de produtos (ativos e arquivados) com validação real de erro
@@ -5036,6 +5056,149 @@ class InventoryService {
       }
     } catch (e) {
       debugPrint('Aviso ao sincronizar insumos (BOM) no Supabase: $e');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // INSUMOS SUBSTITUTOS (RELATÓRIO DE NECESSIDADE)
+  // ---------------------------------------------------------------------------
+
+  RealtimeChannel? _substitutesRealtimeChannel;
+  bool _hasInitialSubstitutesFetch = false;
+
+  List<ProductSubstituteModel> get currentProductSubstitutes =>
+      List.unmodifiable(_productSubstitutes);
+
+  Stream<List<ProductSubstituteModel>> streamProductSubstitutes() {
+    if (!_isLocalMode && _client != null) {
+      if (!_hasInitialSubstitutesFetch) {
+        _hasInitialSubstitutesFetch = true;
+        unawaited(fetchProductSubstitutes());
+      }
+      _subscribeProductSubstitutesRealtime();
+    }
+    return _streamWithInitial(
+      () => List.unmodifiable(_productSubstitutes),
+      _productSubstitutesStreamController.stream,
+    );
+  }
+
+  void _rebuildSubstitutesCacheIfNeeded() {
+    if (_substitutesByPrimaryIdCache != null) return;
+    final byPrimary = <String, List<ProductSubstituteModel>>{};
+    for (final item in _productSubstitutes) {
+      (byPrimary[item.primaryProductId] ??= []).add(item);
+    }
+    for (final list in byPrimary.values) {
+      list.sort((a, b) => a.priority.compareTo(b.priority));
+    }
+    _substitutesByPrimaryIdCache = byPrimary;
+  }
+
+  /// Retorna os substitutos cadastrados (ordenados por prioridade) para [primaryProductId].
+  List<ProductSubstituteModel> getSubstitutesForProduct(String primaryProductId) {
+    _rebuildSubstitutesCacheIfNeeded();
+    return List.unmodifiable(_substitutesByPrimaryIdCache?[primaryProductId] ?? const []);
+  }
+
+  Future<void> fetchProductSubstitutes() async {
+    if (_isLocalMode || _client == null) return;
+    try {
+      final res = await _client!
+          .from(AppConstants.tableProductSubstitutes)
+          .select()
+          .order('priority', ascending: true);
+
+      _productSubstitutes = (res as List)
+          .map((e) => ProductSubstituteModel.fromMap(e as Map<String, dynamic>))
+          .toList();
+      _invalidateSubstitutesCache();
+      await LocalCacheService.instance.saveProductSubstitutes(_productSubstitutes);
+      if (!_productSubstitutesStreamController.isClosed) {
+        _productSubstitutesStreamController.add(List.unmodifiable(_productSubstitutes));
+      }
+    } catch (e) {
+      debugPrint(
+          'Aviso ao buscar product_substitutes do Supabase (rode a migração SQL se ainda não rodou): $e');
+    }
+  }
+
+  void _subscribeProductSubstitutesRealtime() {
+    if (_client == null || _substitutesRealtimeChannel != null) return;
+    _substitutesRealtimeChannel = _client!
+        .channel('public:product_substitutes_live')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: AppConstants.tableProductSubstitutes,
+          callback: (_) => unawaited(fetchProductSubstitutes()),
+        )
+        .subscribe();
+  }
+
+  /// Define a lista ordenada de insumos substitutos de [primaryProductId].
+  Future<void> setProductSubstitutes(
+    String primaryProductId,
+    List<String> substituteProductIds,
+  ) async {
+    final now = DateTime.now();
+    _productSubstitutes.removeWhere((s) => s.primaryProductId == primaryProductId);
+
+    final newRows = <ProductSubstituteModel>[];
+    final seen = <String>{};
+    for (int i = 0; i < substituteProductIds.length; i++) {
+      final subId = substituteProductIds[i].trim();
+      if (subId.isEmpty || subId == primaryProductId) continue;
+      if (!seen.add(subId)) continue;
+      newRows.add(ProductSubstituteModel(
+        id: 'sub-${now.microsecondsSinceEpoch}-$i',
+        primaryProductId: primaryProductId,
+        substituteProductId: subId,
+        priority: newRows.length,
+        createdAt: now,
+      ));
+    }
+
+    _productSubstitutes.addAll(newRows);
+    _invalidateSubstitutesCache();
+    if (!_productSubstitutesStreamController.isClosed) {
+      _productSubstitutesStreamController.add(List.unmodifiable(_productSubstitutes));
+    }
+    await LocalCacheService.instance.saveProductSubstitutes(_productSubstitutes);
+
+    if (!_isLocalMode &&
+        _client != null &&
+        ProductModel.uuidRegex.hasMatch(primaryProductId)) {
+      unawaited(_syncProductSubstitutesToSupabase(primaryProductId, newRows));
+    }
+  }
+
+  Future<void> _syncProductSubstitutesToSupabase(
+    String primaryProductId,
+    List<ProductSubstituteModel> rows,
+  ) async {
+    if (_client == null || _isLocalMode) return;
+    try {
+      await _client!
+          .from(AppConstants.tableProductSubstitutes)
+          .delete()
+          .eq('primary_product_id', primaryProductId);
+
+      final validRows = rows
+          .where((r) => ProductModel.uuidRegex.hasMatch(r.substituteProductId))
+          .map((r) => {
+                'primary_product_id': primaryProductId,
+                'substitute_product_id': r.substituteProductId,
+                'priority': r.priority,
+                if (r.notes != null && r.notes!.isNotEmpty) 'notes': r.notes,
+              })
+          .toList();
+
+      if (validRows.isNotEmpty) {
+        await _client!.from(AppConstants.tableProductSubstitutes).insert(validRows);
+      }
+    } catch (e) {
+      debugPrint('Aviso ao sincronizar insumos substitutos no Supabase: $e');
     }
   }
 }

@@ -8,6 +8,7 @@ import '../models/operator_pin_model.dart';
 import '../models/product_bom_item_model.dart';
 import '../models/product_group_model.dart';
 import '../models/product_model.dart';
+import '../models/product_substitute_model.dart';
 import '../models/stock_conflict_model.dart';
 import '../models/stock_movement_model.dart';
 
@@ -360,6 +361,34 @@ class LocalCacheService {
           .toList();
     } catch (e) {
       debugPrint('Erro ao carregar cache de insumos (BOM): $e');
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // INSUMOS SUBSTITUTOS (RELATÓRIO DE NECESSIDADE)
+  // ---------------------------------------------------------------------------
+
+  Future<void> saveProductSubstitutes(List<ProductSubstituteModel> items) async {
+    try {
+      final list = items.map((i) => i.toMap()).toList();
+      await PlatformIo.writeCacheString('cached_product_substitutes.json', jsonEncode(list));
+    } catch (e) {
+      debugPrint('Erro ao salvar cache de insumos substitutos: $e');
+    }
+  }
+
+  Future<List<ProductSubstituteModel>?> loadProductSubstitutes() async {
+    try {
+      final str = await PlatformIo.readCacheString('cached_product_substitutes.json');
+      if (str == null || str.trim().isEmpty) return null;
+
+      final List list = jsonDecode(str);
+      return list
+          .map((item) => ProductSubstituteModel.fromMap(Map<String, dynamic>.from(item)))
+          .toList();
+    } catch (e) {
+      debugPrint('Erro ao carregar cache de insumos substitutos: $e');
       return null;
     }
   }
