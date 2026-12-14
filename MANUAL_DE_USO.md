@@ -1,10 +1,10 @@
 # 📘 Manual de Uso do Sistema — Estoque Luxpryme
 
-**Versão do Sistema:** 1.5.0 (Edição Local-First Zero-Latency)  
-**Data da Edição:** Novembro de 2026  
+**Versão do Sistema:** 2.0.0 (Edição Local-First Zero-Latency — Grupos, Divisão por Categorias & BOM Inteligente)  
+**Data da Edição:** Dezembro de 2026  
 **Empresa:** Luxpryme Indústria Eletrônica  
 **Arquiteto de Software e Administrador Geral:** Tomas Pereyra  
-**Ambientes Suportados:** Windows 10/11 (Desktop) e Android 7.0+ (Celulares e Coletores)
+**Ambientes Suportados:** Windows 10/11 (Desktop), Windows 7/10/11 (Web Local) e Android 7.0+ (Celulares e Coletores)
 
 ---
 
@@ -13,22 +13,24 @@
 1. [Visão Geral do Sistema](#1-visão-geral-do-sistema)
 2. [Arquitetura Local-First Zero-Latency (0ms)](#2-arquitetura-local-first-zero-latency-0ms)
 3. [Arquitetura de Setores: Estoque Compartilhado vs Estoques Separados (Duplicar Estoque)](#3-arquitetura-de-setores-estoque-compartilhado-vs-estoques-separados-duplicar-estoque)
-4. [Controle de Acesso e Hierarquia de PINs](#4-controle-de-acesso-e-hierarquia-de-pins)
-5. [Interface do Usuário: Desktop vs Versão Mobile Redesenhada](#5-interface-do-usuário-desktop-vs-versão-mobile-redesenhada)
+4. [Controle de Acesso e Hierarquia de PINs Multi-Setor](#4-controle-de-acesso-e-hierarquia-de-pins-multi-setor)
+5. [Interface do Usuário: Windows 10/11, Windows 7 (Web Local) e Android](#5-interface-do-usuário-windows-1011-windows-7-web-local-e-android)
 6. [Como Navegar, Buscar Produtos (Melhor Coincidência Fluida) e Filtrar](#6-como-navegar-buscar-produtos-melhor-coincidência-fluida-e-filtrar)
-7. [Gestão de Categorias por Setor e Troca de Categoria de Produtos em Lote](#7-gestão-de-categorias-por-setor-e-troca-de-categoria-de-produtos-em-lote)
-8. [Gestão em Lote de Setores (+ Itens e - Itens)](#8-gestão-em-lote-de-setores--itens-e---itens)
-9. [Movimentação de Estoque, Carrinho com Observação e Baixa com PIN](#9-movimentação-de-estoque-carrinho-com-observação-e-baixa-com-pin)
-10. [Cadastro, Edição, Unidades de Medida (Unidade, Peso, Metro, Volume) e Lixeira](#10-cadastro-edição-unidades-de-medida-unidade-peso-metro-volume-e-lixeira)
-11. [Produtos Arquivados (Itens Fora de Uso com Saldo em Estoque)](#11-produtos-arquivados-itens-fora-de-uso-com-saldo-em-estoque)
-12. [Relatório Completo de Setor e de Arquivados (Exportação Direta em PDF e CSV)](#12-relatório-completo-de-setor-e-de-arquivados-exportação-direta-em-pdf-e-csv)
-13. [Gerenciamento e Edição de Setores Dinâmicos](#13-gerenciamento-e-edição-de-setores-dinâmicos)
-14. [Painel do Administrador e Edição de Funcionários / PINs (Exclusivo Windows)](#14-painel-do-administrador-e-edição-de-funcionários--pins-exclusivo-windows)
-15. [Operação 100% Offline-First e Sincronização Completa com o Supabase](#15-operação-100-offline-first-e-sincronização-completa-com-o-supabase)
-16. [Detecção e Resolução de Conflitos de Estoque (Saldo Negativo)](#16-detecção-e-resolução-de-conflitos-de-estoque-saldo-negativo)
-17. [Histórico, Rastreabilidade e Exportação de Movimentações em PDF e CSV](#17-histórico-rastreabilidade-e-exportação-de-movimentações-em-pdf-e-csv)
-18. [Instalação em Novos Computadores e Celulares](#18-instalação-em-novos-computadores-e-celulares)
-19. [Perguntas Frequentes e Solução de Problemas](#19-perguntas-frequentes-e-solução-de-problemas)
+7. [Gestão de Categorias, Divisão de Estoque por Categorias e Transferência Interna](#7-gestão-de-categorias-divisão-de-estoque-por-categorias-e-transferência-interna)
+8. [Grupos de Produtos / Placas (Relação N:N, Posições e Alerta Visual)](#8-grupos-de-produtos--placas-relação-nn-posições-e-alerta-visual)
+9. [Insumos (BOM) e Relatório de Necessidade Inteligente com Substitutos](#9-insumos-bom-e-relatório-de-necessidade-inteligente-com-substitutos)
+10. [Gestão em Lote de Setores (+ Itens e - Itens)](#10-gestão-em-lote-de-setores--itens-e---itens)
+11. [Movimentação de Estoque, Cliques Rápidos, Avisos Inteligentes e Carrinho](#11-movimentação-de-estoque-cliques-rápidos-avisos-inteligentes-e-carrinho)
+12. [Cadastro, Edição, Unidades de Medida (Unidade, Peso, Metro, Volume) e Lixeira](#12-cadastro-edição-unidades-de-medida-unidade-peso-metro-volume-e-lixeira)
+13. [Produtos Arquivados (Itens Fora de Uso com Saldo em Estoque)](#13-produtos-arquivados-itens-fora-de-uso-com-saldo-em-estoque)
+14. [Relatório Completo de Setor (por Categorias), Arquivados e Grupos (PDF e CSV)](#14-relatório-completo-de-setor-por-categorias-arquivados-e-grupos-pdf-e-csv)
+15. [Gerenciamento e Edição de Setores Dinâmicos](#15-gerenciamento-e-edição-de-setores-dinâmicos)
+16. [Painel do Administrador e Gestão de Funcionários / PINs Multi-Setor](#16-painel-do-administrador-e-gestão-de-funcionários--pins-multi-setor)
+17. [Operação 100% Offline-First e Sincronização Completa com o Supabase](#17-operação-100-offline-first-e-sincronização-completa-com-o-supabase)
+18. [Detecção e Resolução de Conflitos de Estoque (Saldo Negativo)](#18-detecção-e-resolução-de-conflitos-de-estoque-saldo-negativo)
+19. [Histórico, Rastreabilidade e Exportação de Movimentações em PDF e CSV](#19-histórico-rastreabilidade-e-exportação-de-movimentações-em-pdf-e-csv)
+20. [Instalação em Novos Computadores (Windows 10/11 e Windows 7) e Celulares (Android)](#20-instalação-em-novos-computadores-windows-1011-e-windows-7-e-celulares-android)
+21. [Perguntas Frequentes e Solução de Problemas](#21-perguntas-frequentes-e-solução-de-problemas)
 
 ---
 
@@ -36,38 +38,38 @@
 
 O **Estoque Luxpryme** é o software oficial de controle de estoque industrial da Luxpryme, desenvolvido para suportar desde laboratórios eletrônicos de precisão até linhas automatizadas de montagem SMD, soldagem PTH, montagem de luminárias e almoxarifado fabril.
 
-### Principais Destaques da Versão 1.5.0:
-* **Resposta Instantânea (Zero-Latency UI):** Todas as ações de cadastro, edição de produto, duplicação de estoque, arquivamento, ajuste de saldo, baixa no carrinho, troca de categorias em lote, edição de setores e PINs respondem em **0 milissegundos**.
-* **Duplicar Estoque em Outro Setor e Soma Consolidada na Aba "Todas":** Permite tanto compartilhar um mesmo estoque entre setores (quando o item é armazenado em um setor e usado em mais de um) quanto **duplicar o estoque** para outro setor criando **dois estoques separados e independentes do mesmo produto**. Na aba **Todas**, o sistema consolida os estoques separados em **1 único card** mostrando a **soma total** e o detalhe de quanto há em cada setor.
-* **Escolha da Forma de Contagem / Unidade de Medida:** Ao editar ou cadastrar cada produto, é possível escolher como contá-lo: **Unidade (`un`)**, **Peso (`kg` ou `g`)**, **Metro (`m` ou `cm`)** ou **Volume (`L` ou `mL`)**.
-* **Troca de Categoria de Produtos em Lote:** Permite selecionar múltiplos produtos dentro de uma categoria e transferi-los para outra categoria de uma só vez.
-* **Busca Fluida com Espera Inteligente e Melhor Coincidência:** O buscador aguarda o usuário terminar de escrever (ou pressionar `Enter`) antes de atualizar a lista, evitando travamentos durante a digitação e trazendo as melhores coincidências diretamente no topo.
-* **Exportação Direta de Relatórios como Arquivo PDF:** Todos os relatórios do sistema (Setor, Arquivados e Histórico de Movimentação) possuem botão **`Exportar PDF`** que abre a janela **"Salvar como..."** no Windows (e compartilhamento/salvamento nativo no Android), além de botão separado para **`Imprimir`** e **`Salvar / Copiar CSV`**.
-* **Seção de Produtos Arquivados por Setor:** Área dedicada a produtos fora de uso que ainda possuem saldo em estoque, organizados por setor e totalmente editáveis.
+### Principais Destaques da Versão 2.0.0:
+* **Grupos de Produtos / Placas (Relação N:N e Sequência Produtiva):** Agrupe diferentes estágios de uma mesma placa (ex: *PCI Virgem*, *SMD*, *PTH*, *Revisão*, *Pronta*) ou PCIs compartilhadas entre várias placas. Os grupos abrem recolhidos em formato compacto com **borda azul claro** para fácil separação visual — mudando automaticamente para **borda vermelha de alerta** quando ficam abaixo do estoque mínimo. Suporta ordenação por arrastar e soltar (`1º`, `2º`, `3º`...), estoque mínimo, sugestão de compra, filtro de estoque baixo e relatórios detalhados em PDF/CSV.
+* **Divisão de Estoque por Categorias (Globais e Particulares) e Transferência Interna:** Separe o saldo total de um mesmo item entre suas categorias (ex: `500 un` em *Revisar* + `500 un` em *Componente PTH*), inclusive criando **categorias particulares dentro do próprio item** que não poluem a barra global (uma categoria só aparece na barra global quando utilizada em mais de um item). Permite também vincular cada categoria fracionada a grupos distintos e transferir unidades entre categorias do mesmo item.
+* **Insumos (BOM) e Relatório de Necessidade Inteligente com Substitutos:** Cadastre os insumos opcionais necessários para fabricar cada item e emita **Relatórios de Necessidade** em PDF/CSV. Na aba **Grupos**, o relatório pré-seleciona automaticamente os produtos elegíveis, herda o saldo da **posição anterior (`N-1`)** para montar a posição atual (`N`), mostra **Necessário / Em Estoque / Falta** e permite vincular **insumos substitutos** com cálculo inteligente que reserva primeiro a demanda principal do substituto e empresta apenas a sobra real.
+* **PINs Multi-Setor:** Cada operador pode ser autorizado em **um único setor**, em **múltiplos setores selecionados** (ex: *Eletrônica + Manutenção*) ou como **Mestre (Todos os Setores)**.
+* **Relatório de Setor com Filtro por Categorias:** Selecione uma ou várias categorias específicas para imprimir ou exportar em PDF/CSV somente o que interessa.
+* **Suporte Completo a Windows 7 (Versão Web Local) + Navegação Horizontal Aprimorada:** Pacote dedicado para Windows 7 com inicializador em 1 clique e **setas laterais `<` / `>`** nas barras horizontais de setores e categorias, além de rolagem horizontal com a rodinha do mouse no Windows Desktop e layout responsivo revisado no Android.
+* **Cliques Rápidos Seguros (`+` / `-`) e Avisos Inteligentes:** Sequências rápidas de ajuste acumulam com 100% de precisão no saldo e no histórico, enquanto os avisos na parte inferior possuem botão `×` para fechar manualmente, saída automática e substituição fluida em cliques consecutivos.
+* **Resposta Instantânea (Zero-Latency UI 0ms):** Todas as operações acontecem instantaneamente na memória/disco e sincronizam em segundo plano com o Supabase.
 
 ---
 
 ## 2. Arquitetura Local-First Zero-Latency (0ms)
 
-Na versão 1.5.0, o Estoque Luxpryme opera sob uma arquitetura puramente **Local-First com Latência Zero**, garantindo a máxima fluidez no chão de fábrica:
+Na versão 2.0.0, o Estoque Luxpryme opera sob uma arquitetura **Local-First com Latência Zero**, garantindo máxima fluidez no chão de fábrica mesmo em máquinas modestas ou redes instáveis:
 
 ### Princípios de Funcionamento:
 1. **Mutação Local Imediata (0ms):**
-   * Ao clicar em "Salvar Produto", "Salvar Alterações", "Duplicar Estoque", "Trocar Categoria", "Arquivar", "Confirmar Baixa" ou "+1/-1", a alteração é aplicada imediatamente nas estruturas em memória e nos caches em disco (`local_products_cache.json`, `local_categories_cache.json`, `local_sectors_cache.json`, `local_operator_pins_cache.json`).
-   * A interface atualiza instantaneamente e os diálogos fecham sem exibir telas de carregamento (*loading spinners*) bloqueantes.
+   * Todas as ações — cadastro, edição, duplicação de estoque, divisão de categorias, grupos, reordenação, insumos (BOM), substitutos, arquivamento, ajustes `+1`/`-1`, baixa no carrinho, setores e PINs — são aplicadas imediatamente em memória e persistidas no cache local.
+   * A interface responde sem telas de carregamento bloqueantes.
 2. **Sincronização Desacoplada (Background Workers):**
-   * As chamadas de rede com a nuvem (Supabase / PostgreSQL) são disparadas em tarefas assíncronas em segundo plano (`unawaited`).
-   * Ao cadastrar um novo produto, duplicar estoque ou criar uma categoria, o app insere o item de imediato com identificador local seguro e reconcilia o UUID nativo silenciosamente quando o banco confirma.
-3. **Validação de Credenciais no Cache:**
-   * A checagem de autorização dos PINs de 4 dígitos é executada diretamente contra a lista de operadores armazenada em memória em menos de **0,01ms**, atribuindo com precisão o nome do operador responsável no histórico.
+   * As chamadas de rede com a nuvem (Supabase / PostgreSQL) são executadas de forma assíncrona em segundo plano, reconciliando identificadores e atualizando todos os dispositivos conectados.
+3. **Validação Instantânea de Credenciais:**
+   * A verificação dos PINs de 4 dígitos ocorre diretamente contra o cache local em memória em menos de **0,01ms**, atribuindo com precisão o nome do operador responsável no histórico.
 4. **Resiliência Total contra Quedas de Rede:**
-   * Caso a conexão falhe ou oscile durante a sincronização em segundo plano, a operação é depositada na **Fila de Sincronização Offline** (`pending_sync_queue.json`) para ser processada automaticamente quando a internet voltar.
+   * Caso a conexão falhe ou oscile, as alterações ficam salvas na **Fila de Sincronização Offline** e são enviadas automaticamente assim que a internet retornar.
 
 ---
 
 ## 3. Arquitetura de Setores: Estoque Compartilhado vs Estoques Separados (Duplicar Estoque)
 
-Para organizar estoques de grande porte e segmentar as responsabilidades por setor da fábrica, o sistema adota a separação por **Setores**.
+Para organizar estoques de grande porte e segmentar responsabilidades por setor da fábrica, o sistema adota a separação por **Setores**.
 
 ### 3.1. Os Setores Padrão:
 
@@ -78,381 +80,359 @@ Para organizar estoques de grande porte e segmentar as responsabilidades por set
 | **Outros** | ⚪ Cinza Slate | Insumos gerais de fábrica, manutenção predial, hidráulica, civil, limpeza e ferramentas de apoio. |
 
 ### 3.2. Modo 1 — Estoque Compartilhado entre Setores
-Se um produto é **armazenado em um único local mas utilizado por mais de um setor**, ele pode ter mais de um setor marcado dentro do mesmo cadastro (via `Editar Produto` ou `Mover Setor`). Nesse caso, ambos os setores visualizam e movimentam aquele mesmo estoque compartilhado.
+Se um produto é **armazenado em um único local mas utilizado por mais de um setor**, ele pode ter mais de um setor marcado dentro do mesmo cadastro (via `Editar item` ou `Mover Setor`). Nesse caso, todos os setores marcados visualizam e movimentam o mesmo estoque compartilhado.
 
 ### 3.3. Modo 2 — Estoques Separados por Setor (`Duplicar estoque`)
-Quando um produto está adicionado em um setor (por exemplo, *Eletrônica*) e você deseja manter um **segundo estoque físico separado do mesmo produto em outro setor** (por exemplo, *Produção*):
+Quando um produto está em um setor (por exemplo, *Eletrônica*) e você deseja manter um **segundo estoque físico separado do mesmo produto em outro setor** (por exemplo, *Produção*):
 1. No card do produto, abra o menu de opções (`⋮`) e clique em **`Duplicar estoque`**.
 2. Na janela **Duplicar Estoque em Outro Setor**:
-   - **Selecione o Setor para o Novo Estoque** (apenas setores onde o produto ainda não possui estoque estarão disponíveis para seleção).
-   - **Informe a Quantidade Inicial neste Setor** (na unidade de medida configurada do produto).
+   - **Selecione o Setor para o Novo Estoque** (apenas setores onde o produto ainda não possui estoque ficam disponíveis).
+   - **Informe a Quantidade Inicial neste Setor** (na unidade de medida configurada).
    - **Informe a Localização Física neste Setor** (opcional, ex: *Bancada Montagem 2*).
 3. Confirme com seu **PIN de 4 dígitos**.
 4. **Como o sistema exibe os estoques separados:**
-   - **Na aba do Setor 1 (ex: Eletrônica):** Mostra apenas o estoque da Eletrônica (ex: `25 un`).
-   - **Na aba do Setor 2 (ex: Produção):** Mostra apenas o estoque da Produção (ex: `15 un`).
-   - **Na aba `Todas`:** O sistema consolida os estoques separados do mesmo produto em **1 único card**, exibindo a **Soma Total dos Estoques** (ex: `40 un`) e os indicadores coloridos detalhando quanto há em cada setor (`Eletrônica: 25 un` • `Produção: 15 un`).
-   - Ao clicar em `+1`, `-1`, `Pegar...` ou `Editar` diretamente na aba **`Todas`** em um card consolidado, o aplicativo pergunta em 1 clique qual dos estoques setoriais você deseja movimentar ou editar.
+   - **Na aba de cada setor:** Mostra apenas o estoque daquele setor específico.
+   - **Na aba `Todas`:** Consolida os estoques separados do mesmo produto em **1 único card**, exibindo a **Soma Total dos Estoques** e chips coloridos detalhando quanto há em cada setor (`Eletrônica: 25 un` • `Produção: 15 un`).
+   - Ao clicar em `+`, `-`, `Pegar...` ou `Editar` na aba **`Todas`** em um card consolidado, o aplicativo pergunta em 1 clique qual dos estoques setoriais você deseja movimentar ou editar.
 
 ---
 
-## 4. Controle de Acesso e Hierarquia de PINs
+## 4. Controle de Acesso e Hierarquia de PINs Multi-Setor
 
-O sistema protege o estoque definindo alçadas de autorização através de PINs numéricos de 4 dígitos individuais por funcionário ou bancada:
+O sistema protege o estoque definindo alçadas de autorização através de **PINs numéricos de 4 dígitos** individuais por funcionário ou bancada. Na versão 2.0.0, um mesmo operador pode possuir autorização em **vários setores simultaneamente**:
 
 ```mermaid
 flowchart TD
-    A["PIN Mestre (Supervisor Geral)"] --> B["Acesso a Qualquer Setor da Fábrica"]
+    A["PIN Mestre (Supervisor Geral)"] --> B["Acesso a Todos os Setores da Fábrica"]
     A --> C["Adiciona / Renomeia / Exclui Setores"]
-    A --> D["Cria, Edita e Gerencia PINs de Funcionários"]
+    A --> D["Cria, Edita e Gerencia PINs Multi-Setor"]
     A --> E["Edita / Duplica Estoque / Arquiva / Exclui Produtos"]
     A --> F["Resolve Conflitos de Saldo Negativo"]
     A --> G["Adiciona (+ Itens) ou Remove (- Itens) em Lote"]
     
-    H["PIN Setorial de Eletrônica (Linhas e Bancadas)"] --> I["Autorizado APENAS para itens de Eletrônica"]
-    J["PIN Setorial de Produção (Líderes e Montagem)"] --> K["Autorizado APENAS para itens de Produção"]
-    L["PIN Setorial Customizado (Ex: Preparação / Embalamento)"] --> M["Autorizado APENAS para itens do seu setor"]
+    H["PIN Setorial Único (ex: Eletrônica)"] --> I["Autorizado APENAS para itens de Eletrônica"]
+    J["PIN Multi-Setor (ex: Eletrônica + Manutenção)"] --> K["Autorizado para itens de qualquer um dos setores selecionados"]
 ```
 
 ### Regras de Permissão e Auditoria:
-1. **PIN Mestre (Acesso a Todos os Setores):**
-   - Autorização irrestrita para retirar, depositar, editar, duplicar estoque ou arquivar qualquer item do catálogo.
-   - É o **único** autorizado a adicionar, renomear ou excluir Setores, resolver conflitos de saldo negativo e usar as funções de lote `+ Itens` e `- Itens`.
-2. **PIN Setorial (Eletrônica / Produção / Personalizado):**
-   - Autorizado a movimentar e gerenciar apenas itens vinculados ao seu respectivo Setor.
-   - Caso tente finalizar um carrinho contendo itens de outro setor, a requisição é bloqueada por segurança.
+1. **PIN Mestre (Todos os Setores):**
+   - Autorização irrestrita para movimentar, editar, duplicar, arquivar ou gerenciar qualquer item, grupo ou insumo do catálogo.
+   - Único autorizado a adicionar, renomear ou excluir Setores, resolver conflitos de saldo negativo e executar as funções de lote `+ Itens` e `- Itens`.
+2. **PIN Setorial Único ou Multi-Setor:**
+   - O administrador pode marcar **1 ou mais setores específicos** ao cadastrar ou editar um operador (ex: *Eletrônica* + *Produção* + *Manutenção*).
+   - O operador consegue movimentar e gerenciar itens pertencentes a qualquer um dos seus setores autorizados; tentativas em setores não autorizados são bloqueadas automaticamente.
 3. **Atribuição Exata no Histórico:**
-   - Toda operação autenticada por PIN grava exclusivamente o nome e o setor do funcionário titular daquele PIN.
-   - Ações rápidas de bancada que não exigem PIN (como ajustes unitários rápidos `+1` e `-1`) são registradas no histórico de forma neutra (`Ajuste Direto (+/-)`), garantindo que o nome do administrador nunca seja atribuído indevidamente a operações feitas por outros colaboradores.
+   - Toda operação autenticada por PIN grava exclusivamente o nome e o(s) setor(es) do colaborador titular daquele PIN.
+   - Ajustes unitários rápidos de bancada (`+1` e `-1`) que não exigem PIN são registrados de forma neutra (`Ajuste Direto (+/-)`), evitando atribuições incorretas.
 
 ---
 
-## 5. Interface do Usuário: Desktop vs Versão Mobile Redesenhada
+## 5. Interface do Usuário: Windows 10/11, Windows 7 (Web Local) e Android
 
-O aplicativo foi otimizado para proporcionar a melhor ergonomia tanto em monitores de alta resolução quanto em celulares:
+O aplicativo foi otimizado para proporcionar a melhor ergonomia em todos os dispositivos da fábrica:
 
-### Versão Celular (Mobile):
-* **Menu Superior Limpo:** Logotipo oficial da Luxpryme, ícone de Lupa de busca expansível, Carrinho de Separação com contador vermelho, botão de **Relatório**, **Arquivados**, **Histórico**, **Lixeira**, **Sincronizar** e **Logout**.
-* **Barra de Setores Compacta:** Ocupa espaço reduzido na tela com chips horizontais e botão de ordenação rápida integrado à direita.
-* **Acesso às Categorias do Setor no Mobile:** Para visualizar as categorias técnicas vinculadas ao setor atual, basta **manter pressionado (toque longo / long press)** o chip do setor em que você se encontra.
-* **Menu de Ações Flutuante (Canto Inferior Direito):** Um botão redondo abre uma lista suspensa com ícones dedicados para todas as ferramentas essenciais:
-  - `+ Carrinho (Adicionar Produtos)` (Buscar e selecionar vários produtos informando a quantidade ao lado direito).
-  - `+ Itens` (Duplicar estoque ou adicionar múltiplos produtos a um setor).
-  - `- Itens` (Remover múltiplos produtos de um setor).
-  - `Novo Item` (Cadastrar produto com escolha de unidade de medida e PIN em 0ms).
-  - `Categorias de Estoque` (Criar, renomear ou excluir categorias do setor).
-  - `Trocar Categoria de Produtos` (Selecionar produtos dentro de uma categoria e mudar para outra).
-  - `Gerenciar Setores` (Criar, renomear ou excluir setores com PIN Mestre).
-  - `Relatório de Setor` (Exportar relatório PDF ou CSV do setor atual ou de arquivados).
-  - `Biblioteca de Modelos` (Visão estruturada em árvore).
-  - `Arquivados` (Acessar o estoque de produtos fora de uso divididos por setor).
-  - `Lixeira de Produtos` (Recuperar produtos excluídos).
-  - `Sobre o Aplicativo (v1.5.0)`.
+### Versão Computador Nativo (Windows 10 / 11 Desktop):
+* Cabeçalho completo com a versão `v2.0.0`, atalhos diretos para **Grupos**, **Carrinho**, **Relatório**, **Arquivados**, **Histórico**, **Lixeira**, **Sincronizar** e **Logout**.
+* **Rolagem Horizontal com Rodinha do Mouse:** Ao posicionar o cursor sobre a barra de setores ou a barra de categorias e girar a rodinha do mouse, a barra desliza horizontalmente de forma suave.
+* Cards responsivos com quebra automática de tags (`Wrap`), evitando que categorias múltiplas escapem para fora da caixa.
 
-### Versão Computador (Desktop Windows):
-* Exibe a versão `v1.5.0` no cabeçalho superior, barra de busca ampla central, barra de categorias filtrada pelo setor selecionado (com botão rápido **`⇄ Trocar Produtos de Categoria`** ao selecionar uma categoria), atalhos diretos no cabeçalho e menu flutuante inferior completo.
+### Versão Windows 7 (Web Local via Navegador):
+* Interface idêntica à versão Desktop, rodando localmente no Google Chrome ou Microsoft Edge (compatível com **Windows 7, Windows 10 e Windows 11**).
+* **Setas Laterais de Navegação Horizontal (`<` e `>`):** Exclusivamente na versão Web/Windows 7, todas as barras com rolagem horizontal (Setores, Categorias, Subcategorias e filtros) exibem **botões de seta à esquerda e à direita** para deslocamento manual por clique, garantindo navegação completa mesmo em computadores onde a rodinha do mouse ou teclado não rolam horizontalmente.
+
+### Versão Celular / Coletor (Android):
+* **Layout Mobile Revisado:** Todos os diálogos (Cadastro, Categorias, Troca de Categoria, Setores, `+ Itens`, Grupos, Relatório de Necessidade e Painel Admin) foram adaptados para telas estreitas sem cortes de texto ou sobreposição.
+* **Acesso às Categorias no Mobile:** Para abrir rapidamente as categorias vinculadas ao setor atual, mantenha pressionado (**toque longo**) o chip do setor selecionado ou utilize o menu de ações.
+* **Menu de Ações Flutuante (Canto Inferior Direito):** Centraliza todas as ferramentas essenciais (`+ Carrinho`, `Grupos de Produtos`, `Relatório de Necessidade`, `+ Itens`, `- Itens`, `Novo Item`, `Categorias de Estoque`, `Trocar Categoria`, `Gerenciar Setores`, `Relatório de Setor`, `Biblioteca`, `Arquivados`, `Lixeira` e `Sobre v2.0.0`).
 
 ---
 
 ## 6. Como Navegar, Buscar Produtos (Melhor Coincidência Fluida) e Filtrar
 
 ### 6.1. Busca Inteligente com Espera de Digitação e Melhor Coincidência
-O motor de busca da versão 1.5.0 foi projetado para máxima fluidez e precisão:
-* **Espera Você Terminar de Escrever (*Debounce* Inteligente):** Enquanto você digita as letras na barra de pesquisa, a lista não fica pulando nem travando a cada tecla pressionada. Assim que você termina de escrever (ou aperta `Enter`), o sistema processa a busca de uma só vez em menos de 2 milissegundos.
-* **Frase Exata e Pares Consecutivos no Topo:** Ao buscar por exemplo `placa eletronica slim ac`, os produtos que possuem exatamente a sequência `PLACA ELETRONICA SLIM AC` aparecem imediatamente nas primeiras posições.
-* **Precisão em Siglas e Termos Curtos:** Termos técnicos curtos de 1 ou 2 caracteres (como `ac`, `dc`, `ir`, `uv`, `v2`) são comparados por **limite exato de palavra**, evitando falsos positivos.
-* **Insensível a Acentos e Busca por Código:** Ignora acentos e cedilhas automaticamente e localiza pelo **Código Interno** ou **Part Number** com prioridade máxima.
+* **Espera Você Terminar de Escrever (*Debounce* Inteligente):** Enquanto você digita, a lista não trava nem pula a cada letra. Ao terminar de digitar (ou pressionar `Enter`), o sistema retorna os resultados ordenados por relevância em menos de 2 milissegundos.
+* **Frase Exata e Pares Consecutivos no Topo:** Buscas compostas como `placa eletronica slim ac` trazem exatamente as correspondências mais fiéis nas primeiras posições.
+* **Precisão em Siglas Curtas e Busca por Código:** Siglas de 1 ou 2 letras (`ac`, `dc`, `ir`, `uv`, `v2`) respeitam limites de palavra; buscas por **Código Interno** ou **P/N** têm prioridade máxima; acentos e cedilhas são ignorados automaticamente.
 
-### 6.2. Filtro Rápido por Setores e Categorias do Setor
-Na barra horizontal colorida:
-* **Todas:** Catálogo completo ativo (consolidando e somando estoques separados do mesmo produto).
-* **Eletrônica / Produção / Outros / Setores Personalizados:** Filtra imediatamente os estoques atribuídos ao setor selecionado.
-* **Barra de Categorias Contextual:** Ao selecionar um setor específico, a barra de categorias abaixo mostra **exclusivamente as categorias cadastradas naquele setor**.
-
-### 6.3. Ordenação Dinâmica
-Quando o campo de busca está vazio, você pode ordenar a lista clicando no botão **Ordenar**:
-* **Melhor Coincidência**
-* **Nome (A - Z)** / **Nome (Z - A)**
-* **Menor Estoque** / **Maior Estoque**
-* **Último Modificado**
+### 6.2. Filtro Rápido por Setores, Categorias e Ordenação
+* **Barra de Setores:** Selecione **Todas** (visão consolidada) ou um setor específico (*Eletrônica*, *Produção*, *Outros* ou customizados).
+* **Barra de Categorias Contextual:** Mostra exclusivamente as categorias ativas do setor selecionado (ocultando categorias particulares que pertençam a apenas 1 item).
+* **Ordenação Dinâmica:** Quando a busca está vazia, ordene por *Melhor Coincidência*, *Nome (A - Z / Z - A)*, *Menor / Maior Estoque* ou *Último Modificado*.
 
 ---
 
-## 7. Gestão de Categorias por Setor e Troca de Categoria de Produtos em Lote
+## 7. Gestão de Categorias, Divisão de Estoque por Categorias e Transferência Interna
 
-As categorias técnicas organizam as famílias de componentes dentro de cada setor da fábrica.
+As categorias técnicas organizam as famílias de componentes e, a partir da versão 2.0.0, também permitem **fracionar o estoque de um mesmo produto** entre múltiplos estados ou categorias.
 
-### 7.1. Categorias Exclusivas por Setor
-* Cada categoria cadastrada fica vinculada ao(s) setor(es) onde foi criada.
-* Quando você está navegando em um setor, o menu e a barra de categorias exibem **apenas as categorias pertencentes àquele setor**.
+### 7.1. Categorias Globais vs Categorias Particulares do Item
+* **Categorias Globais:** Criadas em **Categorias de Estoque** (ou vinculadas a mais de um produto) e exibidas na barra horizontal de filtros do setor.
+* **Categorias Particulares (Dentro do Item):** Ao editar um item ou dividir seu estoque, você pode criar uma categoria particular diretamente dentro daquele produto (por exemplo, um estado específico de revisão usado só naquela placa).
+  - **Regra de Visibilidade Automática:** Uma categoria criada dentro de um item **não aparece na barra global de categorias** enquanto for usada apenas por aquele produto. Caso essa mesma categoria passe a ser utilizada em **mais de 1 item**, ela passa automaticamente a aparecer junto com as demais categorias do setor.
 
-### 7.2. Criar ou Renomear uma Categoria
-1. Clique em **Nova Categoria** na barra de filtros (ou **Categorias de Estoque** no menu inferior direito).
-2. **Para Criar:** Digite o nome da nova categoria, marque o(s) setor(es) e clique em **Criar Categoria**.
-3. **Para Mudar o Nome (Editar):** Clique no ícone de **lápis (Editar)** ao lado de qualquer categoria, digite o novo nome e clique em **Salvar**. Todos os produtos que utilizavam aquela categoria passam a exibir o novo nome imediatamente em 0ms.
+### 7.2. Dividir o Estoque de um Item Entre Categorias
+Quando você tem, por exemplo, **1000 unidades** de uma placa ou componente e precisa controlar separadamente quanto está em cada estado (ex: `500 un` em *Revisar* e `500 un` em *Componente PTH*):
+1. Abra **Editar item** (ou a opção **Dividir / Gerenciar Categorias** no menu `⋮` do card).
+2. Ative a **Divisão de Estoque por Categorias**.
+3. Adicione categorias globais existentes ou digite o nome de uma **nova categoria particular do item**.
+4. Informe a quantidade pertencente a cada categoria. O sistema calcula e exibe automaticamente a **quantidade total do item** (soma de todas as categorias).
+5. **Como funciona na prática:**
+   - No card do item, aparece o **total consolidado** e os marcadores detalhando a quantidade em cada categoria.
+   - Ao clicar em **`+`**, **`-`** ou **`Pegar...`** em um item com estoque dividido em mais de uma categoria, o sistema abre um seletor rápido perguntando **em qual categoria** você deseja adicionar ou retirar unidades.
 
-### 7.3. Selecionar Produtos Dentro de uma Categoria e Trocar a Categoria Deles
-Para transferir um ou vários produtos de uma categoria para outra sem abrir produto por produto:
-1. Acesse a ferramenta por qualquer um dos 3 caminhos:
-   - **Na Barra de Categorias:** Clique em uma categoria na barra horizontal e toque no botão **`⇄ Trocar Produtos de Categoria`** que aparece ao lado das subcategorias.
-   - **Em Categorias de Estoque:** Clique no ícone **`⇄`** ao lado de qualquer categoria da lista (ou no botão **`Trocar Produtos de Categoria`** no topo da janela).
-   - **No Menu Inferior Direito:** Selecione **`Trocar Categoria de Produtos`**.
-2. Na janela **Trocar Categoria de Produtos**:
-   - **1. Categoria Atual (Origem):** Escolha a categoria de onde deseja tirar os produtos (ou selecione *Sem Categoria*).
-   - **2. Nova Categoria (Destino):** Escolha a categoria para onde os produtos serão transferidos (ou selecione *Remover categoria*).
-   - **3. Selecione os Produtos:** Pesquise ou clique nos produtos da lista para marcá-los (ou clique no botão **`Todos`** para selecionar todos os itens visíveis daquela categoria de uma só vez).
-3. Clique em **`Trocar Categoria`**. A transferência ocorre instantaneamente em 0ms e sincroniza em segundo plano com o Supabase.
+### 7.3. Transferir Unidades Entre Categorias do Mesmo Item
+Para mover peças de um estado para outro dentro do mesmo produto (ex: transferir placas de *Revisar* para *Placa Pronta*):
+1. No menu `⋮` do produto com estoque dividido, clique em **`Transferir entre categorias`** (ou no botão de transferência dentro do detalhe de categorias).
+2. Escolha a **Categoria de Origem**, a **Categoria de Destino** e a **Quantidade**.
+3. **Regra de PIN na Transferência:**
+   - Ajustes unitários rápidos (`+1` / `-1` entre categorias) funcionam de forma ágil **sem exigir PIN**.
+   - Transferências de **quantidades maiores** exigem confirmação por **PIN de 4 dígitos** para manter a rastreabilidade e segurança no histórico.
 
-### 7.4. Excluir Categoria Mesmo com Produtos Vinculados
-* Você pode excluir qualquer categoria clicando no ícone de **lixeira** ao lado dela, **mesmo que existam produtos atualmente cadastrados nessa categoria**.
-* Os produtos vinculados **não são apagados do estoque**: eles permanecem intactos no mesmo setor, apenas ficando desvinculados da categoria excluída.
+### 7.4. Criar, Renomear, Excluir e Trocar Categoria de Produtos em Lote
+* **Criar / Renomear / Excluir:** Em **Categorias de Estoque**, crie novas categorias por setor, renomeie em 0ms (atualizando todos os produtos vinculados) ou exclua uma categoria mesmo com itens associados (os produtos continuam no estoque, apenas desvinculados da categoria removida).
+* **Trocar Categoria em Lote (`⇄ Trocar Produtos de Categoria`):** Selecione uma categoria de origem, uma categoria de destino, marque os produtos desejados (ou clique em **Todos**) e transfira todos de uma só vez.
 
 ---
 
-## 8. Gestão em Lote de Setores (+ Itens e - Itens)
+## 8. Grupos de Produtos / Placas (Relação N:N, Posições e Alerta Visual)
 
-Disponível no menu flutuante inferior direito, essa ferramenta permite adicionar ou remover múltiplos produtos de um setor rapidamente.
+A aba **Grupos** foi criada para consolidar diferentes estados de uma mesma placa ou família produtiva (por exemplo: *PCI Virgem*, *Placa só SMD*, *Placa PTH*, *Placa em Revisão* e *Placa Pronta*) em um único painel, permitindo saber de imediato **quantas unidades potenciais existem no grupo**.
 
-### 8.1. Adicionar em Lote (+ Itens)
-1. Abra o menu inferior direito e clique em **+ Itens**.
+### 8.1. Visual dos Cards de Grupo (Borda Azul Claro e Alerta Vermelho)
+* **Sempre Recolhidos (Compactos):** Ao abrir a tela de **Grupos**, todos os grupos aparecem recolhidos em altura compacta para facilitar a leitura rápida de dezenas de placas. Clique no cabeçalho ou na **seta à direita (`⌄`)** para expandir e visualizar os itens internos.
+* **Borda Azul Claro vs Borda Vermelha:**
+  - Cada grupo possui uma **borda azul claro** bem definida para distinguir facilmente onde termina um grupo e começa o próximo.
+  - Quando o saldo total do grupo fica **abaixo do Estoque Mínimo** configurado, a borda transforma-se automaticamente em **vermelho de alerta** (junto com o destaque vermelho no cabeçalho), chamando atenção imediata para reposição.
+* **Cor do Setor:** O ícone e o estilo do grupo acompanham automaticamente a cor do setor ao qual pertencem.
+
+### 8.2. Relação N:N e Vínculo por Categoria Específica
+* **Um Item em Vários Grupos (N:N):** Uma mesma PCI ou componente base que serve para mais de uma placa pode ser adicionada a vários grupos simultaneamente (com selo indicativo de compartilhamento).
+* **Vínculo de Categoria Específica do Item:** Quando um produto possui estoque dividido por categorias (ou duplicado entre categorias dentro do setor), ao adicioná-lo a um grupo você pode escolher **qual categoria específica** daquele item pertence àquele grupo. Assim, é possível colocar uma categoria em um grupo e outra categoria em outro grupo sem que o sistema conte todo o saldo do item nos dois grupos ao mesmo tempo.
+
+### 8.3. Posições (`1º`, `2º`, `3º`...) e Reordenação por Arrastar e Soltar
+Dentro de um grupo, a **ordem dos itens importa** (o item de cima é o primeiro estágio `1º` e o de baixo é o último estágio):
+* Cada linha exibe o selo numérico da posição (`1º`, `2º`, `3º`...).
+* **Arrastar e Soltar (*Drag-and-Drop*):** Clique e segure sobre a linha do item (ou pela alça de arraste à esquerda) e solte na posição desejada para reordenar — funcionando tanto no **Windows / Web** (com o mouse) quanto no **Android** (toque).
+* **Botões Rápidos `↑` e `↓`:** Também disponíveis em cada item expandido para subir ou descer 1 posição com um clique.
+
+### 8.4. Estoque Mínimo, Sugestão de Compra, Filtro de Estoque Baixo e Exclusão do Relatório de Necessidade
+* **Configurar Mínimo e Compra Sugerida:** Ao criar ou editar um grupo, defina o **Estoque Mínimo do Grupo** e a **Quantidade Sugerida de Compra**.
+* **Filtro "Estoque Baixo" na Aba Grupos:** Utilize o chip de filtro de estoque baixo no topo da aba Grupos para listar imediatamente apenas os grupos/itens abaixo do estoque mínimo, sem precisar gerar um relatório.
+* **Deixar Produto Fora do Relatório de Necessidade:** Dentro do grupo expandido, cada produto possui um **botão de alternância** para marcar se aquele item deve entrar ou ficar **fora do Relatório de Necessidade** (útil, por exemplo, para estágios já finalizados ou intermediários que não serão montados).
+
+---
+
+## 9. Insumos (BOM) e Relatório de Necessidade Inteligente com Substitutos
+
+O módulo de **Insumos (BOM — Bill of Materials)** é totalmente opcional e informativo (não dá baixa automática no estoque), ideal para planejar compras e separação de componentes antes da montagem.
+
+### 9.1. Cadastrar Insumos em um Produto
+1. Abra **Editar item** (ou **Gerenciar Insumos** no menu `⋮` do card do produto).
+2. Pesquise os outros itens do estoque que servem como **insumos** para fabricar aquele produto.
+3. Informe a **quantidade necessária de cada insumo por 1 unidade produzida** e salve.
+
+### 9.2. Gerar Relatório de Necessidade (Modo Geral vs Modo Grupos)
+1. **Pelo Inventário Geral:** Abra **Relatório de Necessidade** no menu superior/flutuante, selecione os produtos que vai produzir, informe as quantidades e visualize a tabela consolidada de todos os insumos necessários.
+2. **Pela Aba Grupos (Modo Inteligente de Produção):**
+   - Ao abrir **Relatório de Necessidade** estando na aba **Grupos**, o sistema **seleciona automaticamente todos os produtos cadastrados nos grupos** que não estejam marcados como "fora do relatório de necessidade".
+   - **Herança Automática da Posição Anterior:** Como nos grupos a posição superior alimenta a inferior, a quantidade a montar da **Posição `N`** puxa automaticamente o saldo disponível da **Posição `N-1`**.
+     > *Exemplo:* Se você vai montar o item na posição **`3º`**, o sistema preenche automaticamente a quantidade a montar com o estoque existente na posição **`2º`** — **mesmo que a posição `2º` esteja marcada para ficar fora do relatório**, pois o que será efetivamente montado é o estágio `3º`.
+   - Você continua com total liberdade para **alterar manualmente qualquer quantidade**, **desmarcar produtos** que não vai montar ou **marcar produtos com estoque zerado** informando a quantidade desejada.
+   - Na tabela de insumos, o Modo Grupos exibe para cada componente: **Necessário**, **Em Estoque** e **Falta** (quanto precisa comprar/repor).
+
+### 9.3. Insumos Substitutos e Alocação Inteligente de Sobra
+Quando um insumo principal não tem estoque suficiente mas você possui componentes equivalentes/substitutos:
+1. Dentro do **Relatório de Necessidade**, **clique sobre a linha do insumo** desejado.
+2. Pesquise e adicione um ou mais **Insumos Substitutos** para aquele item (o vínculo fica salvo no sistema e sincronizado com o Supabase).
+3. **Como o Relatório Calcula o Saldo com Substitutos:**
+   - O relatório exibe no estoque disponível a **soma do insumo principal + substitutos**, sinalizando visualmente em destaque (**aviso de principal insuficiente**) sempre que o saldo do insumo principal sozinho não cobre a necessidade.
+   - **Regra de Prioridade como Principal (Sem Dupla Contagem):** Se um insumo substituto **também está cadastrado como insumo principal** de alguma placa no mesmo relatório, o sistema primeiro separa toda a quantidade necessária para atender à sua demanda como principal e utiliza como substituto do outro item **apenas a quantidade sobrante**.
+   > *Exemplo prático:* Suponha que o insumo principal seja o **Resistor 1M 5%** (necessário: `2000`, em estoque: `1000`) e seu substituto seja o **Resistor 1M 1%** (em estoque: `1500`), mas o **Resistor 1M 1%** também é exigido como principal na mesma placa (`600` unidades). O sistema reserva primeiro os `600` principais do `1%` e usa apenas os **`900` restantes** como substituto do `5%` (`1000 + 900 = 1900`), apontando com exatidão que ainda faltam **`100` unidades** do `5%`.
+4. Ao final, exporte o Relatório de Necessidade completo (incluindo o detalhamento de substitutos e alertas) em **`Exportar PDF`**, **`Imprimir`** ou **`Salvar / Copiar CSV`**.
+
+---
+
+## 10. Gestão em Lote de Setores (+ Itens e - Itens)
+
+Disponível no menu flutuante inferior direito, permite adicionar ou remover múltiplos produtos de um setor rapidamente:
+
+### 10.1. Adicionar em Lote (`+ Itens`)
+1. Abra o menu inferior direito e clique em **`+ Itens`**.
 2. Selecione o **Setor de Destino** (ex: *Produção*).
 3. Escolha o **Modo de Adição**:
-   - **`Duplicar estoque (estoque separado)`** *(Padrão)*: Cria um segundo estoque independente (iniciando com saldo `0`) no setor de destino para cada produto selecionado.
+   - **`Duplicar estoque (estoque separado)`** *(Padrão)*: Cria um segundo estoque independente (iniciando com saldo `0`) no setor de destino.
    - **`Compartilhar mesmo estoque`**: Vincula o setor de destino ao mesmo estoque já existente do produto.
-4. Pesquise e selecione os itens desejados:
-   - Um contador em **círculo azul** informa a quantidade de itens marcados.
-   - Ao selecionar um componente, o texto da barra de busca é apagado automaticamente, mas a **lista permanece congelada na mesma posição** até que você volte a digitar.
-5. Clique em **Adicionar ao Setor** e autorize com o **PIN Mestre do Supervisor**.
+4. Pesquise e marque os itens desejados (o contador em círculo azul mostra quantos itens estão selecionados e a lista não perde a posição após cada seleção).
+5. Clique em **Adicionar ao Setor** e autorize com o **PIN Mestre**.
 
-### 8.2. Remover em Lote (- Itens)
-1. Abra o menu inferior direito e clique em **- Itens**.
-2. Selecione o Setor do qual deseja desvincular itens.
-3. Selecione os produtos a remover e autentique com o **PIN Mestre**.
+### 10.2. Remover em Lote (`- Itens`)
+1. Abra o menu inferior direito e clique em **`- Itens`**.
+2. Selecione o Setor, marque os produtos a desvincular e confirme com o **PIN Mestre**.
 
 ---
 
-## 9. Movimentação de Estoque, `+ Carrinho` em Lote, Carrinho com Observação e Baixa com PIN
+## 11. Movimentação de Estoque, Cliques Rápidos, Avisos Inteligentes e Carrinho
 
-O sistema oferece três modos ágeis de movimentação de saldo com resposta imediata e respeito à unidade de medida do produto (`un`, `kg`, `g`, `m`, `cm`, `L`, `mL`):
+O sistema oferece três modos ágeis de movimentação com respeito automático à unidade de medida do item (`un`, `kg`, `g`, `m`, `cm`, `L`, `mL`):
 
-### Modo A: Ajuste Unitário Instantâneo (+1 / -1)
-* **Finalidade:** Pequenas baixas ou reposições rápidas de 1 unidade/medida em bancada.
-* **Como fazer:** No card do produto, toque nos botões `+` ou `-`. O saldo atualiza imediatamente no aparelho e salva no histórico em 0ms.
+### Modo A: Ajuste Unitário Instantâneo (`+` / `-`) com Proteção a Cliques Rápidos
+* Toque nos botões **`+`** ou **`-`** no card do produto para adicionar ou retirar 1 unidade/medida em 0ms.
+* **Cliques Muito Rápidos Garantidos:** Mesmo clicando rapidamente várias vezes seguidas em `+` ou `-`, cada clique é contabilizado com exatidão tanto no saldo final do estoque quanto no histórico, sem pular unidades.
+* **Avisos Flutuantes (Toasts) Inteligentes:** O aviso na base da tela possui um botão **`×`** para fechar imediatamente se desejar e também desaparece automaticamente. Durante várias movimentações rápidas em sequência, o aviso acompanha o ritmo dos cliques (substituindo o aviso anterior instantaneamente sem acumular fila) e permanece o tempo normal somente no último movimento.
 
-### Modo B: `+ Carrinho (Adicionar Produtos)` — Seleção Rápida em Lote com Quantidade à Direita
-* **Finalidade:** Montar rapidamente uma lista de separação com vários produtos em sequência (com funcionamento idêntico ao `+ Itens`).
-* **Como acessar:**
-  - Pelo **Menu de Ações** inferior direito -> **`+ Carrinho (Adicionar Produtos)`**; ou
-  - Dentro do próprio **Carrinho de Separação**, clicando no botão **`+ Produtos`** no topo (ou **`+ Adicionar Produtos ao Carrinho`**).
-* **Passo a Passo:**
-  1. Escolha no topo o **Setor** para filtrar (ou *Todos os Setores*) e o tipo de operação: **Retirar do Estoque (Saída)** ou **Repor no Estoque (Entrada)**.
-  2. Pesquise o componente pelo nome, código interno ou P/N.
-  3. **Campo de Quantidade do Lado Direito:** Ao clicar no produto ou digitar diretamente um valor no campo de quantidade à direita da linha (que também conta com botões `-` e `+` e exibe a unidade de medida do item), o produto é marcado automaticamente.
-  4. **Fluxo Contínuo sem Perda de Posição:** Assim que um produto é marcado, o texto da barra de pesquisa é limpo para o próximo item, mantendo a lista na mesma posição até que você volte a digitar, enquanto o contador em círculo azul na barra de busca soma quantos produtos já foram escolhidos.
-  5. Clique em **`Adicionar ao Carrinho`** para enviar todos os produtos e suas quantidades de uma só vez ao carrinho.
+### Modo B: `+ Carrinho (Adicionar Produtos)` — Seleção Rápida em Lote
+1. Acesse pelo menu inferior direito (`+ Carrinho`) ou dentro do Carrinho (`+ Produtos`).
+2. Escolha o **Setor** e o tipo de operação (**Retirar / Saída** ou **Repor / Entrada**).
+3. Pesquise os itens e informe a quantidade diretamente no campo à direita de cada linha.
+4. Clique em **`Adicionar ao Carrinho`** para enviar todos os produtos selecionados de uma vez.
 
-### Modo C: Carrinho de Separação (Requisições em Lote e Ordem de Produção)
-* **Finalidade:** Conferência final, anotação de ordem de serviço e baixa conjunta autenticada por PIN.
-* **Passo a Passo:**
-  1. Você pode adicionar itens tanto pelo **`+ Carrinho (Adicionar Produtos)`** quanto clicando no botão **`Pegar...`** diretamente no card de qualquer produto.
-  2. Abra o **Carrinho** tocando no ícone do carrinho no topo da tela.
-  3. **Observação Opcional da Requisição:** Digite uma anotação técnica (ex: *"Linha 2 - Ordem de Produção #840"*).
-  4. Toque em **Finalizar com PIN** e digite o **PIN de 4 dígitos** do operador.
+### Modo C: Carrinho de Separação (Requisições em Lote e Baixa com PIN)
+1. Adicione itens pelo botão **`Pegar...`** no card do produto ou pelo **`+ Carrinho`**.
+2. Abra o **Carrinho** no topo da tela, adicione uma **Observação Opcional** (ex: *"Linha 2 - Ordem de Produção #840"*) e clique em **`Finalizar com PIN`**.
+3. Digite o **PIN de 4 dígitos** do operador autorizado para o setor dos itens.
 
 ---
 
-## 10. Cadastro, Edição, Unidades de Medida (Unidade, Peso, Metro, Volume) e Lixeira
+## 12. Cadastro, Edição, Unidades de Medida (Unidade, Peso, Metro, Volume) e Lixeira
 
-### 10.1. Cadastrar ou Editar um Produto e Escolher Como Contar
-1. Clique em **Novo Item** no menu inferior direito (ou em **Editar item** no menu `⋮` de qualquer card).
-2. Preencha os dados técnicos:
-   - **Nome do Componente ou Placa** (Obrigatório).
-   - **Código Interno (Cód. Int)** e **Código Fabricante / P/N**.
-   - **Setor(es)**, **Categorias** e **Sub-categorias**.
-3. **Escolha Como Contar este Produto (Unidade de Medida):**
-   - **Unidade (`un`):** Contagem padrão por peças/unidades.
-   - **Peso (`kg / g`):** Permite escolher entre **Quilogramas (`kg`)** ou **Gramas (`g`)**.
-   - **Metro (`m / cm`):** Permite escolher entre **Metros (`m`)** ou **Centímetros (`cm`)**.
-   - **Volume (`L / mL`):** Permite escolher entre **Litros (`L`)** ou **Mililitros (`mL`)**.
-   *(Os campos de Estoque Atual, Estoque Mínimo, Cards, Carrinho e Relatórios passam a exibir automaticamente a unidade escolhida).*
-4. Informe o **Estoque Atual / Inicial**, **Estoque Mínimo**, **Localização Física** e **Observações Técnicas**.
-5. Clique em **Salvar Alterações** (ou **Cadastrar Item** confirmando com PIN).
+### 12.1. Cadastrar ou Editar um Produto e Escolher Como Contar
+1. Clique em **Novo Item** no menu inferior direito (ou **Editar item** no menu `⋮` de qualquer card).
+2. Preencha **Nome**, **Código Interno**, **P/N**, **Setor(es)**, **Categorias** e **Sub-categorias**.
+3. **Escolha a Unidade de Medida:**
+   - **Unidade (`un`)**
+   - **Peso:** Quilogramas (`kg`) ou Gramas (`g`)
+   - **Metro:** Metros (`m`) ou Centímetros (`cm`)
+   - **Volume:** Litros (`L`) ou Mililitros (`mL`)
+4. Informe **Estoque Inicial/Atual**, **Estoque Mínimo**, **Localização Física**, **Divisão por Categorias** (opcional), **Insumos/BOM** (opcional) e **Observações**.
+5. Salve confirmando com seu PIN.
 
-### 10.2. Lixeira de Produtos e Restauração de Itens Excluídos
-* Ao clicar em **Excluir item** no card do produto e confirmar com PIN, o item não é perdido: ele vai para a **Lixeira de Produtos**.
-* Para recuperar, abra a **Lixeira** no cabeçalho superior ou menu inferior, pesquise o item, clique em **Restaurar** e confirme com seu PIN de 4 dígitos.
+### 12.2. Lixeira de Produtos e Restauração
+* Produtos excluídos ficam preservados na **Lixeira de Produtos** e podem ser restaurados a qualquer momento com confirmação de PIN.
 
 ---
 
-## 11. Produtos Arquivados (Itens Fora de Uso com Saldo em Estoque)
+## 13. Produtos Arquivados (Itens Fora de Uso com Saldo em Estoque)
 
-A seção **Arquivados** serve para produtos que **ainda estão fisicamente no estoque, mas que não são mais utilizados** nas linhas atuais.
-
-* **Como Arquivar:** No menu `⋮` do card do produto, clique em **Arquivar item** e confirme com PIN.
-* **Divisão por Setor:** Dentro da tela de **Produtos Arquivados** (acessível pelo ícone de arquivo na barra superior ou no menu inferior), os produtos ficam divididos exatamente pelo setor a que pertenciam quando foram arquivados (*Todos Arquivados*, *Eletrônica*, *Produção*, *Outros*, etc.).
-* **Edição Completa Enquanto Arquivado:** Produtos arquivados podem ter sua quantidade (`+1`/`-1` ou carrinho), unidade de medida, setor, categorias, códigos e localização modificados normalmente, ou podem ser duplicados e desarquivados (`Desarquivar item`) a qualquer momento.
+A seção **Arquivados** mantém separados os produtos que ainda existem fisicamente no almoxarifado mas não são mais utilizados nas linhas atuais:
+* **Como Arquivar:** No menu `⋮` do card, clique em **Arquivar item** e confirme com PIN.
+* **Divisão por Setor e Edição Completa:** Os arquivados ficam organizados por setor e permitem editar saldo, unidade, categorias, localização ou desarquivar (`Desarquivar item`) quando necessário.
 
 ---
 
-## 12. Relatório Completo de Setor e de Arquivados (Exportação Direta em PDF e CSV)
+## 14. Relatório Completo de Setor (por Categorias), Arquivados e Grupos (PDF e CSV)
 
-O gerador de relatórios emite o inventário completo de qualquer setor ativo ou dos produtos arquivados.
+### 14.1. Relatório de Setor (com Filtro por Uma ou Mais Categorias) e Arquivados
+1. Clique no botão de **Relatório** na barra superior (ou **Relatório de Setor** no menu flutuante).
+2. **Escolha o Setor:** Selecione um setor específico ou *Todos os Setores* (que consolida e soma estoques duplicados).
+3. **Filtro por Categorias (Opcional):** Marque **uma ou mais categorias** específicas do setor para emitir um relatório enxuto apenas dos itens daquelas categorias (ou deixe *Todas as Categorias* marcado para o inventário completo).
+4. **Ordenação:** Escolha entre **Por Código Interno** (ordem numérica natural) ou **Alfabético por Nome (A - Z)**.
+5. **Saída:** Utilize **`Exportar PDF`** (abre *"Salvar como..."* no Windows e abre o PDF automaticamente; no Android abre a gaveta nativa de salvamento/compartilhamento), **`Imprimir`** ou **`Salvar / Copiar CSV`**.
 
-### 12.1. Como Gerar e Ordenar
-1. Clique no botão de **Relatório** na barra superior (ou **Relatório de Setor** no menu inferior direito; ou **Relatório Arquivados** dentro da tela de Arquivados).
-2. **1. Escolha o Setor:** Selecione o setor desejado (*Eletrônica*, *Produção*, *Outros*, setores customizados ou *Todos os Setores*).  
-   *(Quando "Todos os Setores" é selecionado, estoques separados do mesmo produto são consolidados automaticamente com a soma total).*
-3. **2. Ordenação do Relatório:**
-   - **Por Código Interno:** Ordem numérica/natural crescente pelo Código Interno.
-   - **Alfabético por Nome (A - Z):** Ordem alfabética pelo nome do produto.
-
-### 12.2. Dados Incluídos
-Cada linha do relatório contém exclusivamente os 3 dados essenciais:
-1. **Código Interno**
-2. **Nome do Produto**
-3. **Quantidade no Estoque** (com a respectiva unidade de medida: `un`, `kg`, `g`, `m`, `cm`, `L`, `mL`)
-
-### 12.3. Exportar Arquivo PDF, Imprimir ou Salvar CSV
-Na parte inferior da janela do relatório, você dispõe de 3 botões independentes:
-* **`Exportar PDF`:**
-  - **No Windows:** Abre a janela nativa **"Salvar como..."** do Windows (sugerindo a pasta *Downloads* e o nome do arquivo `.pdf`), salva o documento PDF diretamente no computador e o abre automaticamente no visualizador padrão.
-  - **No Android:** Salva o arquivo `.pdf` e abre a gaveta nativa do sistema para salvar em *Downloads* ou enviar por WhatsApp, Drive, e-mail, etc.
-* **`Imprimir`:** Abre o diálogo de impressão para enviar diretamente a uma impressora física.
-* **`Salvar / Copiar CSV`:** Salva a planilha `.csv` compatível com Excel e copia os dados para a área de transferência.
+### 14.2. Relatório Detalhado de Grupos (PDF e CSV)
+* Disponível na tela de **Grupos**, lista cada grupo e os itens que o compõem com seus respectivos saldos e categorias vinculadas.
+* Inclui a opção de filtrar **apenas grupos abaixo do estoque mínimo**, exibindo a coluna de **Quantidade Sugerida de Compra** pronta para o setor de compras.
 
 ---
 
-## 13. Gerenciamento e Edição de Setores Dinâmicos
+## 15. Gerenciamento e Edição de Setores Dinâmicos
 
-Com o **PIN Mestre do Supervisor**, é possível criar novos setores, **renomear setores existentes** ou removê-los em **Gerenciar Setores**:
-* **Criar Novo Setor:** Informe o nome, descrição, cor e ícone e confirme com o PIN Mestre.
-* **Mudar o Nome de um Setor:** Clique no ícone de **lápis (Editar)** ao lado do setor, digite o novo nome e confirme com o PIN Mestre. O novo nome atualiza imediatamente em todas as abas, cartões de produtos, relatórios e cartões de funcionários.
+Com o **PIN Mestre**, acesse **Gerenciar Setores** para criar novos setores (com nome, descrição, cor e ícone), **renomear setores existentes** (atualizando todo o sistema em 0ms) ou remover setores que não são mais utilizados.
 
 ---
 
-## 14. Painel do Administrador e Edição de Funcionários / PINs (Exclusivo Windows)
+## 16. Painel do Administrador e Gestão de Funcionários / PINs Multi-Setor
 
 Disponível no computador para o administrador autenticado (`tomibr20@gmail.com`):
-* **Cadastrar Novo Funcionário:** Defina o nome do colaborador, o PIN numérico exclusivo de 4 dígitos e o setor autorizado (*Todos os Setores* ou um setor específico).
-* **Editar Nome, PIN ou Setor de Funcionário:** Clique no ícone de **lápis (Editar)** no cartão de qualquer funcionário para alterar seu nome, trocar seu PIN de 4 dígitos ou mudar seu setor autorizado em **0ms**, sincronizando em segundo plano com o Supabase.
-* **Revogar PIN:** Clique no ícone de lixeira ao lado do funcionário.
+* **Cadastrar Novo Operador / PIN:** Informe o nome do colaborador, o PIN numérico exclusivo de 4 dígitos e marque **Mestre (Todos os Setores)** ou **um ou vários setores específicos** (ex: *Eletrônica* + *Manutenção*).
+* **Editar Operador:** Clique no ícone de **lápis (Editar)** para alterar o nome, o PIN ou adicionar/remover setores autorizados em 0ms, sincronizando automaticamente com o Supabase.
+* **Revogar PIN:** Clique no ícone de lixeira ao lado do operador.
 
 ---
 
-## 15. Operação 100% Offline-First e Sincronização Completa com o Supabase
+## 17. Operação 100% Offline-First e Sincronização Completa com o Supabase
 
-* **Trabalho Sem Internet:** Todo o catálogo (> 5.420 produtos), categorias, setores, arquivados e PINs ficam salvos localmente em disco. O aplicativo abre em 0ms mesmo sem Wi-Fi.
-* **Botão Sincronizar com Supabase (`Atualizar`):** Descarrega todas as ações pendentes da fila local com segurança e baixa em seguida as atualizações mais recentes de produtos, categorias, setores, PINs e histórico feitas em outros dispositivos.
+* **Trabalho Sem Internet:** Todo o catálogo, categorias, setores, grupos, divisão por categorias, insumos (BOM), substitutos, arquivados e PINs ficam armazenados localmente. O sistema abre em 0ms mesmo sem Wi-Fi.
+* **Sincronizar (`Atualizar`):** Envia todas as operações pendentes da fila offline com segurança e baixa as alterações mais recentes feitas em outros dispositivos da fábrica.
 
 ---
 
-## 16. Detecção e Resolução de Conflitos de Estoque (Saldo Negativo)
+## 18. Detecção e Resolução de Conflitos de Estoque (Saldo Negativo)
 
-Caso dois aparelhos offline retirem unidades do mesmo item simultaneamente gerando saldo negativo após a sincronização, um banner vermelho alerta no topo da tela com 4 opções rápidas (protegidas por PIN Mestre):
-1. **Zerar Saldo (0 un)**
+Caso dois aparelhos offline retirem unidades do mesmo item simultaneamente resultando em saldo negativo após a sincronização, um banner vermelho alerta no topo da tela com 4 ações (protegidas por PIN Mestre):
+1. **Zerar Saldo (0)**
 2. **Informar Saldo Real** contado fisicamente na prateleira
 3. **Estornar Déficit**
 4. **Dispensar Notificação**
 
 ---
 
-## 17. Histórico, Rastreabilidade e Exportação de Movimentações em PDF e CSV
+## 19. Histórico, Rastreabilidade e Exportação de Movimentações em PDF e CSV
 
 Na tela de **Histórico & Relatórios**:
-* **Filtros Avançados:** Filtre por palavra-chave, origem (*Carrinho* vs *Ajuste Direto*), operador (titular do PIN), período/data específica, categoria e tipo de movimento.
-* **Agrupamento Inteligente no Mesmo Momento:** Ajustes unitários rápidos (`+` e `-`) feitos em sequência no mesmo momento são agrupados em um único **cartão expansível** ("Ver todos").
-* **Exportação em PDF e CSV:** Clique em **Gerar Relatório** no histórico e escolha entre **`Exportar PDF`** (para salvar o arquivo `.pdf` A4 do histórico filtrado) ou **`Copiar CSV`**.
+* **Filtros Avançados:** Filtre por palavra-chave, origem (*Carrinho*, *Ajuste Direto*, *Transferência de Categoria*), operador (titular do PIN), período/data específica, categoria e tipo de movimento.
+* **Agrupamento Inteligente:** Ajustes unitários consecutivos feitos no mesmo momento são condensados em um cartão expansível (*"Ver todos"*).
+* **Exportação:** Clique em **Gerar Relatório** e escolha **`Exportar PDF`** ou **`Copiar CSV`**.
 
 ---
 
-## 18. Instalação em Novos Computadores e Celulares (Tendo o `.zip` ou `.apk`)
+## 20. Instalação em Novos Computadores (Windows 10/11 e Windows 7) e Celulares (Android)
 
-Esta seção explica o passo a passo completo para instalar ou atualizar o **Estoque Luxpryme** utilizando o pacote **`LuxprymeStock-Windows.zip`** (para computadores Windows) ou o instalador **`app-release.apk`** (para celulares e coletores Android).
+### 20.1. Instalação no Windows 10 / 11 (Nativo) — Arquivo `LuxprymeStock-Windows.zip`
 
----
+> **Importante:** **Não** abra o `luxpryme_stock.exe` diretamente de dentro do `.zip`. Extraia primeiro toda a pasta para o disco.
 
-### 18.1. Instalação no Computador (Windows 10 / 11) — Tendo o arquivo `.zip`
-
-O pacote do Windows (`LuxprymeStock-Windows.zip`) é um sistema portátil completo: não exige instaladores complexos nem permissões de administrador de rede.
-
-#### Passo 1: Extrair o arquivo `.zip` (Obrigatório)
-> **Importante:** **Não** abra o `luxpryme_stock.exe` diretamente de dentro da janela do arquivo `.zip` compactado. O aplicativo precisa que todas as pastas (`data`) e bibliotecas (`.dll`) estejam extraídas juntas na mesma pasta para funcionar.
-
-1. Copie ou baixe o arquivo **`LuxprymeStock-Windows.zip`** para o computador.
-2. Clique com o **botão direito do mouse** sobre o arquivo `LuxprymeStock-Windows.zip` e selecione **"Extrair Tudo..."** (ou utilize o WinRAR / 7-Zip clicando em *"Extrair para LuxprymeStock-Windows"*).
-3. Escolha uma pasta fixa no computador para guardar o sistema — por exemplo:
-   - `C:\LuxprymeStock` ou
-   - `Documentos\LuxprymeStock`
-4. Clique em **Extrair**.
-
-#### Passo 2: Abrir o aplicativo pela primeira vez
-1. Abra a pasta que foi extraída.
-2. Localize o arquivo **`luxpryme_stock.exe`** (ícone azul com a letra **"L"** branca da Luxpryme) e dê dois cliques nele.
-3. **Caso apareça o aviso azul do Windows Defender SmartScreen** (*"O Windows protegeu o seu computador"* — comum em softwares corporativos internos):
-   - Clique no link **"Mais informações"** (logo abaixo do texto);
-   - Em seguida, clique no botão **"Executar assim mesmo"** que aparecerá na parte inferior da janela.
-   *(Esse aviso só aparece na primeira execução).*
-
-#### Passo 3: Criar um atalho na Área de Trabalho (Desktop)
-Para facilitar o acesso diário dos operadores:
-1. Dentro da pasta extraída, clique com o **botão direito do mouse** sobre o arquivo **`luxpryme_stock.exe`**.
-   *(No Windows 11, clique primeiro em **"Mostrar mais opções"**)*.
-2. Passe o mouse em **"Enviar para"** e clique em **"Área de trabalho (criar atalho)"**.
-3. Você também pode fixar o programa na barra inferior do Windows: com o aplicativo aberto, clique com o botão direito no ícone dele na Barra de Tarefas e selecione **"Fixar na barra de tarefas"**.
-
-#### Passo 4: Como atualizar o aplicativo no Windows quando receber um novo `.zip`
-1. **Feche** o aplicativo Estoque Luxpryme caso ele esteja aberto no computador.
-2. Extraia o novo arquivo `LuxprymeStock-Windows.zip` na mesma pasta onde o sistema está instalado, escolhendo **"Substituir os arquivos no destino"** (ou apague a pasta antiga do executável e extraia a nova).
-3. Seus dados locais, cache do catálogo e sessão permanecem salvos automaticamente.
+1. Copie ou baixe o arquivo **`LuxprymeStock-Windows.zip`**.
+2. Clique com o botão direito sobre o `.zip` e escolha **"Extrair Tudo..."** para uma pasta fixa (ex: `C:\LuxprymeStock`).
+3. Abra a pasta extraída e dê dois cliques em **`luxpryme_stock.exe`** (ícone azul **"L"**).
+   - Caso apareça o aviso do Windows Defender SmartScreen na primeira vez, clique em **"Mais informações"** -> **"Executar assim mesmo"**.
+4. **Criar Atalho:** Clique com o botão direito em `luxpryme_stock.exe` -> **"Enviar para"** -> **"Área de trabalho (criar atalho)"** (ou fixe na Barra de Tarefas).
+5. **Atualizar para nova versão:** Feche o aplicativo, extraia o novo `.zip` na mesma pasta substituindo os arquivos e abra normalmente (seus dados e sessão permanecem salvos).
 
 ---
 
-### 18.2. Instalação no Celular ou Coletor (Android) — Tendo o arquivo `.apk`
+### 20.2. Instalação no Windows 7 (também compatível com Windows 10/11) — Arquivo `LuxprymeStock-Win7.zip`
 
-O aplicativo para Android é distribuído através do arquivo instalador **`app-release.apk`**.
+O pacote **`LuxprymeStock-Win7.zip`** traz a edição Web Local com servidor integrado e **setas laterais `<` / `>`** para rolagem horizontal de setores e categorias:
 
-#### Passo 1: Enviar o arquivo `.apk` para o celular
-1. Envie o arquivo **`app-release.apk`** para o celular ou coletor de dados por qualquer um dos meios abaixo:
-   - **WhatsApp** (enviando como documento);
-   - **Google Drive** ou **E-mail**;
-   - **Cabo USB** conectado ao computador (copiando para a pasta *Download* do aparelho).
-
-#### Passo 2: Permitir a instalação e instalar o aplicativo
-1. No celular, toque diretamente sobre o arquivo **`app-release.apk`** (pelo WhatsApp ou abrindo o aplicativo **Arquivos / Meus Arquivos** -> pasta **Downloads**).
-2. **Caso o Android exiba o aviso de permissão** (*"Para sua segurança, seu smartphone não tem permissão para instalar apps desconhecidos desta fonte"*):
-   - Toque no botão **"Configurações"** na mensagem;
-   - Ative a chave **"Permitir desta fonte"** (ou *"Autorizar desta fonte"*);
-   - Toque na seta de **Voltar** do celular.
-3. Toque no botão **"Instalar"** e aguarde alguns segundos.
-4. **Caso apareça um aviso do Google Play Protect** (*"O app não foi reconhecido"* — exibido porque é um aplicativo interno da empresa e não está público na Play Store):
-   - Toque em **"Mais detalhes"**;
-   - Toque em **"Instalar assim mesmo"** (ou *"Instalar sem verificar"*).
-
-#### Passo 3: Abrir e usar no celular
-1. Quando a mensagem *"App instalado"* aparecer, toque em **"Abrir"**.
-2. O ícone azul **"L" (Estoque Luxpryme)** ficará salvo na tela inicial e na gaveta de aplicativos do celular.
-3. Na primeira abertura, insira o e-mail e a senha corporativos. O aplicativo baixará todo o catálogo para a memória local do aparelho e passará a abrir instantaneamente (inclusive offline).
-
-#### Passo 4: Como atualizar o aplicativo no Android quando receber um novo `.apk`
-1. Não é necessário desinstalar a versão antiga.
-2. Basta enviar o novo arquivo **`app-release.apk`** para o celular, tocar sobre ele e clicar em **"Atualizar"** (ou **"Instalar"**). O Android atualizará o aplicativo mantendo seus dados e login intactos.
+1. Copie o arquivo **`LuxprymeStock-Win7.zip`** para o computador.
+2. Clique com o botão direito sobre o `.zip` e selecione **"Extrair Tudo..."** (por exemplo, para `C:\EstoqueLuxprymeWin7`).
+3. Dentro da pasta extraída, dê dois cliques em **`Iniciar_Estoque_Luxpryme_Win7.bat`**.
+4. O sistema iniciará automaticamente o servidor local e abrirá o **Estoque Luxpryme v2.0.0** no Google Chrome ou Microsoft Edge já conectado ao Supabase.
+5. Mantenha a pequena janela do servidor minimizada enquanto estiver utilizando o sistema. Para encerrar, basta fechá-la.
+6. **Atalho na Área de Trabalho:** Clique com o botão direito em `Iniciar_Estoque_Luxpryme_Win7.bat` -> **"Enviar para"** -> **"Área de trabalho (criar atalho)"**.
 
 ---
 
-## 19. Perguntas Frequentes e Solução de Problemas
+### 20.3. Instalação no Celular ou Coletor (Android) — Arquivo `app-release.apk`
 
-### 1. "Como crio dois estoques separados do mesmo produto em setores diferentes?"
-No card do produto, toque no menu `⋮` e selecione **`Duplicar estoque`**. Escolha o outro setor, digite a quantidade inicial daquele setor e confirme com seu PIN. Na aba de cada setor você verá a quantidade individual daquele setor, e na aba **`Todas`** você verá **1 único card** com a soma dos dois estoques e o detalhe de quanto há em cada setor.
-
-### 2. "Como mudo a forma de contagem de um produto para Peso, Metro ou Volume?"
-Abra o menu `⋮` do produto -> **Editar item**. Na seção **"Como Contar este Produto (Unidade de Medida)"**, escolha entre **Unidade (`un`)**, **Peso (`kg` ou `g`)**, **Metro (`m` ou `cm`)** ou **Volume (`L` ou `mL`)** e clique em **Salvar Alterações**.
-
-### 3. "Como seleciono vários produtos de uma categoria para passá-los para outra categoria?"
-Clique na categoria desejada na barra superior e toque no botão **`⇄ Trocar Produtos de Categoria`** (ou clique no ícone `⇄` dentro de **Categorias de Estoque**). Marque os produtos desejados (ou clique em **Todos**), escolha a categoria de destino e clique em **Trocar Categoria**.
-
-### 4. "Como salvo um relatório como arquivo PDF no computador sem precisar de impressora?"
-Na janela do relatório, clique no botão azul **`Exportar PDF`**. O aplicativo abrirá a janela **"Salvar como..."** do Windows para você escolher a pasta onde deseja salvar o arquivo `.pdf` e já abrirá o arquivo salvo na tela.
+1. Envie o arquivo **`app-release.apk`** para o aparelho (WhatsApp como documento, Google Drive, e-mail ou cabo USB).
+2. No celular, toque sobre o arquivo **`app-release.apk`** (no WhatsApp ou em *Arquivos -> Downloads*).
+3. Se o Android solicitar permissão para instalar apps desta fonte, toque em **"Configurações"**, ative **"Permitir desta fonte"**, volte e toque em **"Instalar"**.
+4. Se o Google Play Protect exibir aviso (por ser aplicativo corporativo interno fora da Play Store), toque em **"Mais detalhes"** -> **"Instalar assim mesmo"**.
+5. **Atualizar versão no Android:** Não precisa desinstalar o app antigo; basta abrir o novo `app-release.apk` e tocar em **"Atualizar"**.
 
 ---
 
-*Estoque Luxpryme — Controle de Estoque Industrial de Alta Precisão (Versão 1.5.0).*
+## 21. Perguntas Frequentes e Solução de Problemas
+
+### 1. "Por que uma categoria que criei dentro de um produto não aparece na barra superior de categorias?"
+Isso é intencional! Categorias criadas particularmente dentro de um item ficam visíveis apenas naquele produto para não poluir a barra geral. Assim que essa mesma categoria for utilizada em **mais de um produto**, ela passa a aparecer automaticamente junto às categorias normais do setor.
+
+### 2. "Como faço para que um grupo mostre alerta visual quando o estoque está baixo?"
+Edite o grupo e preencha o campo **Estoque Mínimo** (e opcionalmente a **Quantidade Sugerida de Compra**). Enquanto o saldo estiver adequado, o card do grupo exibe **borda azul claro**; assim que ficar abaixo do mínimo, a borda e o cabeçalho ficam automaticamente em **vermelho de alerta**.
+
+### 3. "Como funciona a quantidade automática no Relatório de Necessidade dentro dos Grupos?"
+Nos grupos, a ordem de cima para baixo (`1º`, `2º`, `3º`...) representa a sequência de montagem. Ao gerar o Relatório de Necessidade na aba Grupos, a quantidade sugerida para montar o item na posição `N` é preenchida automaticamente com o estoque disponível na posição anterior (`N-1`), mesmo que a posição anterior esteja marcada para não entrar no relatório. Você pode editar qualquer número manualmente antes de gerar o PDF/CSV.
+
+### 4. "Como adiciono um insumo substituto no Relatório de Necessidade?"
+Dentro da janela do Relatório de Necessidade, basta **clicar na linha do insumo** desejado e escolher um ou mais produtos substitutos. O sistema soma o saldo do principal com a sobra disponível dos substitutos (garantindo que, se o substituto também for usado como principal no mesmo relatório, sua demanda principal seja reservada primeiro).
+
+### 5. "No Windows 7 não consigo rolar a barra de categorias com o mouse — como faço?"
+Na versão Windows 7 (`LuxprymeStock-Win7.zip`), use os **botões de seta `<` (esquerda) e `>` (direita)** posicionados nas extremidades das barras de setores e categorias para deslocar horizontalmente com um clique.
+
+### 6. "Como dar acesso a mais de um setor para o mesmo operador?"
+No **Painel do Administrador**, ao cadastrar ou editar um operador (ícone de lápis), marque todos os setores desejados na lista de autorização do PIN e salve.
+
+---
+
+*Estoque Luxpryme — Controle de Estoque Industrial de Alta Precisão (Versão 2.0.0).*

@@ -3,7 +3,7 @@
 **Autor:** Tomas Pereyra  
 **Papel no Projeto:** Arquiteto de Software, Product Owner & Administrador do Sistema  
 **Empresa:** Luxpryme Indústria Eletrônica  
-**Versão Atual:** 1.5.0  
+**Versão Atual:** 2.0.0  
 **Stack Tecnológica:** Flutter 3, Dart, Supabase Cloud, PostgreSQL, Local-First Engine, JSON Storage, Streams Reativos, Engenharia de Software Assistida por IA  
 **Plataformas:** Windows Desktop & Android Mobile (Smartphones e Coletores)  
 

@@ -725,9 +725,11 @@ class _GroupsScreenState extends State<GroupsScreen> {
         borderRadius: BorderRadius.circular(12),
         side: BorderSide(
           color: isBelowMin
-              ? AppColors.stockZero.withValues(alpha: 0.65)
-              : (isHighlighted ? sectorColor : AppColors.border),
-          width: (isHighlighted || isBelowMin) ? 1.6 : 1,
+              ? AppColors.stockZero.withValues(alpha: 0.75)
+              : (isHighlighted
+                  ? const Color(0xFF60A5FA)
+                  : const Color(0xFF93C5FD)),
+          width: isBelowMin ? 1.8 : (isHighlighted ? 2.0 : 1.5),
         ),
       ),
       child: Column(
@@ -747,7 +749,13 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 ),
                 decoration: BoxDecoration(
                   border: isExpanded
-                      ? const Border(bottom: BorderSide(color: AppColors.border))
+                      ? Border(
+                          bottom: BorderSide(
+                            color: isBelowMin
+                                ? AppColors.stockZero.withValues(alpha: 0.30)
+                                : const Color(0xFFBFDBFE),
+                          ),
+                        )
                       : null,
                 ),
                 child: Row(
