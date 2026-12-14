@@ -11,6 +11,7 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/utils/platform_io.dart';
 import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_bom_item_model.dart';
+import '../../../data/models/product_group_model.dart';
 import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'sector_report_dialog.dart';
@@ -43,13 +44,103 @@ class BomRequiredComponent {
   bool get isMissing => missingQuantity > 0;
 }
 
-class BomReportDialog extends StatefulWidget {
-  const BomReportDialog({super.key});
+class GroupNeedReportPreset {
+  /// Produtos nos grupos (não excluídos) que possuem estoque > 0, pré-selecionados
+  /// automaticamente com a quantidade que já existe no estoque.
+  final Map<String, double> autoSelectedQuantities;
 
-  static Future<void> show(BuildContext context) {
+  /// Todos os produtos cadastrados nos grupos (não excluídos), incluindo os com estoque 0.
+  final Set<String> allGroupProductIds;
+
+  /// Nomes dos grupos aos quais cada produto pertence (para exibição informativa).
+  final Map<String, List<String>> productGroupNames;
+
+  /// Quantidade de vínculos de grupo marcados como "Fora dos relatórios de necessidade".
+  final int excludedLinksCount;
+
+  const GroupNeedReportPreset({
+    required this.autoSelectedQuantities,
+    required this.allGroupProductIds,
+    required this.productGroupNames,
+    required this.excludedLinksCount,
+  });
+}
+
+class BomReportDialog extends StatefulWidget {
+  final bool fromGroups;
+  final GroupNeedReportPreset? groupPreset;
+
+  const BomReportDialog({
+    super.key,
+    this.fromGroups = false,
+    this.groupPreset,
+  });
+
+  static Future<void> show(
+    BuildContext context, {
+    bool fromGroups = false,
+    GroupNeedReportPreset? groupPreset,
+  }) {
     return showDialog(
       context: context,
-      builder: (_) => const BomReportDialog(),
+      builder: (_) => BomReportDialog(
+        fromGroups: fromGroups,
+        groupPreset: groupPreset,
+      ),
+    );
+  }
+
+  /// Monta a pré-seleção automática para o Relatório de Necessidade a partir de [groups].
+  /// - Ignora todos os vínculos marcados com `excludeFromNeedReport == true`.
+  /// - Pré-seleciona automaticamente os produtos que possuem estoque > 0 nos grupos,
+  ///   preenchendo a quantidade com o saldo real (sem duplicar saldo de PCIs compartilhadas).
+  /// - Mantém os itens com estoque 0 listados em [allGroupProductIds] para que o usuário
+  ///   possa marcá-los e digitar manualmente a quantidade desejada.
+  static GroupNeedReportPreset buildGroupPreset({
+    required List<ProductGroupModel> groups,
+    required List<ProductGroupItemModel> groupItems,
+    required List<ProductModel> products,
+  }) {
+    final groupById = {for (final g in groups) g.id: g};
+    final productById = {for (final p in products) p.id: p};
+
+    final autoSelected = <String, double>{};
+    final allGroupProdIds = <String>{};
+    final prodGroupNames = <String, List<String>>{};
+    final seenLinkKeys = <String>{};
+    int excludedCount = 0;
+
+    for (final link in groupItems) {
+      final grp = groupById[link.groupId];
+      if (grp == null) continue;
+      if (link.excludeFromNeedReport) {
+        excludedCount++;
+        continue;
+      }
+      final prod = productById[link.productId];
+      if (prod == null || prod.isArchived) continue;
+
+      allGroupProdIds.add(prod.id);
+      final names = prodGroupNames[prod.id] ??= [];
+      if (!names.contains(grp.name)) {
+        names.add(grp.name);
+      }
+
+      // Evita somar duas vezes o mesmo produto/categoria quando compartilhado entre grupos
+      if (!seenLinkKeys.add(link.uniqueLinkKey)) continue;
+      final effQty = link.effectiveQuantityFor(prod);
+      if (effQty > 0) {
+        final current = autoSelected[prod.id] ?? 0.0;
+        final combined = ((current + effQty) * 1000).roundToDouble() / 1000;
+        autoSelected[prod.id] = combined > prod.quantity ? prod.quantity : combined;
+      }
+    }
+
+    return GroupNeedReportPreset(
+      autoSelectedQuantities: autoSelected,
+      allGroupProductIds: allGroupProdIds,
+      productGroupNames: prodGroupNames,
+      excludedLinksCount: excludedCount,
     );
   }
 
@@ -155,7 +246,8 @@ class _BomReportDialogState extends State<BomReportDialog>
   late final TabController _tabController;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  bool _onlyWithBom = true;
+  late bool _onlyWithBom;
+  late bool _onlyFromGroups;
   bool _recursiveSubAssemblies = false;
   bool _onlyMissingInputs = false;
   bool _isExporting = false;
@@ -167,12 +259,52 @@ class _BomReportDialogState extends State<BomReportDialog>
   late final Stream<List<ProductModel>> _productsStream;
   late final Stream<List<ProductBomItemModel>> _bomItemsStream;
 
+  bool get _hasGroupPreset => widget.fromGroups && widget.groupPreset != null;
+
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
+    _onlyWithBom = !_hasGroupPreset;
+    _onlyFromGroups = _hasGroupPreset && (widget.groupPreset!.allGroupProductIds.isNotEmpty);
     _productsStream = InventoryService.instance.streamProducts();
     _bomItemsStream = InventoryService.instance.streamBomItems();
+
+    if (_hasGroupPreset) {
+      _applyGroupPreset();
+    }
+  }
+
+  void _applyGroupPreset() {
+    final preset = widget.groupPreset;
+    if (preset == null) return;
+    for (final c in _selectedQtyControllers.values) {
+      c.dispose();
+    }
+    _selectedQtyControllers.clear();
+    _selectedOrder.clear();
+
+    final productsById = {
+      for (final p in InventoryService.instance.currentProducts) p.id: p,
+    };
+    final orderedIds = preset.autoSelectedQuantities.keys.toList()
+      ..sort((a, b) {
+        final nameA = productsById[a]?.name.toLowerCase() ?? a;
+        final nameB = productsById[b]?.name.toLowerCase() ?? b;
+        return nameA.compareTo(nameB);
+      });
+
+    for (final pid in orderedIds) {
+      final qty = preset.autoSelectedQuantities[pid] ?? 0;
+      if (qty <= 0) continue;
+      _selectedOrder.add(pid);
+      _selectedQtyControllers[pid] = TextEditingController(
+        text: ProductModel.formatQuantity(qty),
+      );
+    }
   }
 
   @override
@@ -192,7 +324,19 @@ class _BomReportDialogState extends State<BomReportDialog>
         _selectedOrder.remove(product.id);
       } else {
         _selectedOrder.add(product.id);
-        _selectedQtyControllers[product.id] = TextEditingController(text: '1');
+        final presetQty = widget.groupPreset?.autoSelectedQuantities[product.id];
+        final double defaultQty;
+        if (presetQty != null && presetQty > 0) {
+          defaultQty = presetQty;
+        } else if (_hasGroupPreset && product.quantity > 0) {
+          defaultQty = product.quantity;
+        } else {
+          // Para item sem estoque (0 un) ou modo geral: inicia com 1 editável para digitar a qtd desejada
+          defaultQty = 1.0;
+        }
+        _selectedQtyControllers[product.id] = TextEditingController(
+          text: ProductModel.formatQuantity(defaultQty),
+        );
       }
     });
   }
@@ -246,8 +390,8 @@ class _BomReportDialogState extends State<BomReportDialog>
             pw.Text(
               _sanitizePdfText(
                 _onlyMissingInputs
-                    ? 'Relatório de Insumos em Falta para Montagem'
-                    : 'Relatório de Insumos Necessários para Montagem',
+                    ? 'Relatório de Necessidade — Insumos em Falta'
+                    : 'Relatório de Necessidade — Insumos para Montagem',
               ),
               style: pw.TextStyle(fontSize: 11.5, fontWeight: pw.FontWeight.bold),
             ),
@@ -385,7 +529,7 @@ class _BomReportDialogState extends State<BomReportDialog>
 
     final suffix = _onlyMissingInputs ? 'em_falta' : 'completo';
     final fileName =
-        'relatorio_insumos_${suffix}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.pdf';
+        'relatorio_necessidade_${suffix}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.pdf';
     final bytes = await doc.save();
     return (bytes: bytes, fileName: fileName);
   }
@@ -488,7 +632,7 @@ class _BomReportDialogState extends State<BomReportDialog>
     if (!kIsWeb) {
       final suffix = _onlyMissingInputs ? 'em_falta' : 'completo';
       final fileName =
-          'relatorio_insumos_${suffix}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
+          'relatorio_necessidade_${suffix}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
       savedPath = await PlatformIo.saveTextToDocuments(fileName, csvContent);
     }
 
@@ -525,13 +669,15 @@ class _BomReportDialogState extends State<BomReportDialog>
                   (bomCountByParent[b.parentProductId] ?? 0) + 1;
             }
 
-            // Monta lista de seleções atuais
+            // Monta lista de seleções atuais (ignora campos vazios/0 sem desmarcar o item)
             final selections = <BomBuildSelection>[];
             for (final pid in _selectedOrder) {
               final prod = productById[pid];
               if (prod == null) continue;
-              final qty =
-                  ProductModel.parseQuantity(_selectedQtyControllers[pid]?.text ?? '1') ?? 1.0;
+              final rawText = (_selectedQtyControllers[pid]?.text ?? '').trim();
+              final qty = rawText.isEmpty
+                  ? 0.0
+                  : (ProductModel.parseQuantity(rawText) ?? 0.0);
               if (qty > 0) {
                 selections.add(BomBuildSelection(product: prod, buildQuantity: qty));
               }
@@ -544,16 +690,25 @@ class _BomReportDialogState extends State<BomReportDialog>
               recursiveSubAssemblies: _recursiveSubAssemblies,
             );
             final missingTotalCount = allRequired.where((r) => r.isMissing).length;
+            final sufficientTotalCount = allRequired.length - missingTotalCount;
             final visibleRequired = _onlyMissingInputs
                 ? allRequired.where((r) => r.isMissing).toList()
                 : allRequired;
 
+            final groupCandidateIds = widget.groupPreset?.allGroupProductIds ?? const <String>{};
+            final productGroupNames =
+                widget.groupPreset?.productGroupNames ?? const <String, List<String>>{};
+
             // Lista de seleção filtrada
             final selectableList = activeProducts.where((p) {
               final isSel = _selectedQtyControllers.containsKey(p.id);
+              final isInGroup = groupCandidateIds.contains(p.id);
               if (isSel) {
                 if (_searchQuery.trim().isEmpty) return true;
                 return p.matchesSearch(_searchQuery);
+              }
+              if (_onlyFromGroups && !isInGroup) {
+                return false;
               }
               if (_onlyWithBom && (bomCountByParent[p.id] ?? 0) == 0) {
                 return false;
@@ -566,11 +721,14 @@ class _BomReportDialogState extends State<BomReportDialog>
               final aSel = _selectedQtyControllers.containsKey(a.id);
               final bSel = _selectedQtyControllers.containsKey(b.id);
               if (aSel != bSel) return aSel ? -1 : 1;
+              final aGrp = groupCandidateIds.contains(a.id);
+              final bGrp = groupCandidateIds.contains(b.id);
+              if (aGrp != bGrp) return aGrp ? -1 : 1;
               return a.name.toLowerCase().compareTo(b.name.toLowerCase());
             });
 
-            final visibleSelectable = _searchQuery.trim().isEmpty && selectableList.length > 120
-                ? selectableList.take(120).toList()
+            final visibleSelectable = _searchQuery.trim().isEmpty && selectableList.length > 150
+                ? selectableList.take(150).toList()
                 : selectableList;
 
             return Dialog(
@@ -604,7 +762,9 @@ class _BomReportDialogState extends State<BomReportDialog>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Relatório de Insumos para Montagem',
+                                  _hasGroupPreset
+                                      ? 'Relatório de Necessidade (Grupos)'
+                                      : 'Relatório de Necessidade',
                                   style: GoogleFonts.inter(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w800,
@@ -612,7 +772,9 @@ class _BomReportDialogState extends State<BomReportDialog>
                                   ),
                                 ),
                                 Text(
-                                  'Selecione os itens e quantidades a montar para listar todos os insumos necessários (informativo)',
+                                  _hasGroupPreset
+                                      ? 'Itens dos grupos pré-carregados com saldo em estoque • ajuste quantidades ou desmarque para ver estoque e falta de cada insumo'
+                                      : 'Selecione os produtos e quantidades a produzir para ver insumos necessários, estoque atual e o que falta',
                                   style: GoogleFonts.inter(
                                     fontSize: 12,
                                     color: AppColors.textSecondary,
@@ -662,19 +824,53 @@ class _BomReportDialogState extends State<BomReportDialog>
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                if (_hasGroupPreset) ...[
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.primaryContainer.withValues(alpha: 0.45),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: AppColors.primary.withValues(alpha: 0.3),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Icon(Icons.workspaces_outlined,
+                                            size: 16, color: AppColors.primaryDark),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Pré-selecionados ${widget.groupPreset!.autoSelectedQuantities.length} produto(s) com saldo nos grupos. '
+                                            'Você pode alterar qualquer quantidade, desmarcar itens ou marcar itens zerados (0 em estoque) para digitar a quantidade que deseja produzir.'
+                                            '${widget.groupPreset!.excludedLinksCount > 0 ? " (${widget.groupPreset!.excludedLinksCount} item(ns) marcado(s) fora do relatório foram ignorados.)" : ""}',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppColors.primaryDark,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 8,
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     SizedBox(
-                                      width: 340,
+                                      width: 300,
                                       child: TextField(
                                         controller: _searchController,
                                         onChanged: (v) => setState(() => _searchQuery = v),
                                         decoration: InputDecoration(
                                           isDense: true,
-                                          hintText: 'Buscar item a fabricar...',
+                                          hintText: 'Buscar item a produzir...',
                                           prefixIcon: const Icon(Icons.search, size: 19),
                                           suffixIcon: _searchQuery.isNotEmpty
                                               ? IconButton(
@@ -688,6 +884,18 @@ class _BomReportDialogState extends State<BomReportDialog>
                                         ),
                                       ),
                                     ),
+                                    if (_hasGroupPreset && groupCandidateIds.isNotEmpty)
+                                      FilterChip(
+                                        label: Text(
+                                          'Só itens dos grupos (${groupCandidateIds.length})',
+                                          style: GoogleFonts.inter(
+                                              fontSize: 11.5, fontWeight: FontWeight.w600),
+                                        ),
+                                        selected: _onlyFromGroups,
+                                        selectedColor: AppColors.primaryContainer,
+                                        checkmarkColor: AppColors.primaryDark,
+                                        onSelected: (v) => setState(() => _onlyFromGroups = v),
+                                      ),
                                     FilterChip(
                                       label: Text(
                                         'Só itens com insumos (${bomCountByParent.length})',
@@ -699,6 +907,12 @@ class _BomReportDialogState extends State<BomReportDialog>
                                       checkmarkColor: const Color(0xFF059669),
                                       onSelected: (v) => setState(() => _onlyWithBom = v),
                                     ),
+                                    if (_hasGroupPreset)
+                                      TextButton.icon(
+                                        onPressed: () => setState(_applyGroupPreset),
+                                        icon: const Icon(Icons.restore, size: 16),
+                                        label: const Text('Restaurar dos Grupos'),
+                                      ),
                                     if (_selectedOrder.isNotEmpty)
                                       TextButton.icon(
                                         onPressed: () {
@@ -745,6 +959,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                               final isSel = _selectedQtyControllers.containsKey(p.id);
                                               final bomCount = bomCountByParent[p.id] ?? 0;
                                               final code = (p.internalCode ?? p.code ?? '').trim();
+                                              final grpNames = productGroupNames[p.id] ?? const [];
 
                                               return Container(
                                                 color: isSel
@@ -774,6 +989,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                             ),
                                                             Wrap(
                                                               spacing: 8,
+                                                              runSpacing: 2,
                                                               children: [
                                                                 if (code.isNotEmpty)
                                                                   Text(
@@ -784,8 +1000,18 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                     ),
                                                                   ),
                                                                 Text(
+                                                                  'Estoque: ${ProductModel.formatQuantity(p.quantity, useThousandSeparator: true)} ${p.unitSymbol}',
+                                                                  style: GoogleFonts.inter(
+                                                                    fontSize: 11,
+                                                                    fontWeight: FontWeight.w700,
+                                                                    color: p.quantity > 0
+                                                                        ? AppColors.stockNormal
+                                                                        : AppColors.stockZero,
+                                                                  ),
+                                                                ),
+                                                                Text(
                                                                   bomCount > 0
-                                                                      ? '$bomCount insumo(s) cadastrado(s)'
+                                                                      ? '$bomCount insumo(s)'
                                                                       : 'Sem insumos cadastrados',
                                                                   style: GoogleFonts.inter(
                                                                     fontSize: 11,
@@ -795,6 +1021,15 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                         : AppColors.textMuted,
                                                                   ),
                                                                 ),
+                                                                if (grpNames.isNotEmpty)
+                                                                  Text(
+                                                                    '• Grupo: ${grpNames.join(", ")}',
+                                                                    style: GoogleFonts.inter(
+                                                                      fontSize: 11,
+                                                                      fontWeight: FontWeight.w600,
+                                                                      color: AppColors.primaryDark,
+                                                                    ),
+                                                                  ),
                                                               ],
                                                             ),
                                                           ],
@@ -803,7 +1038,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                     ),
                                                     if (isSel)
                                                       SizedBox(
-                                                        width: 115,
+                                                        width: 120,
                                                         child: TextField(
                                                           controller: _selectedQtyControllers[p.id],
                                                           keyboardType: TextInputType.numberWithOptions(
@@ -821,7 +1056,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                             isDense: true,
                                                             filled: true,
                                                             fillColor: Colors.white,
-                                                            labelText: 'Montar',
+                                                            labelText: 'Qtd. Relatório',
                                                             suffixText: p.unitSymbol,
                                                             contentPadding:
                                                                 const EdgeInsets.symmetric(
@@ -878,6 +1113,30 @@ class _BomReportDialogState extends State<BomReportDialog>
                                     ),
                                   ],
                                 ),
+                                if (allRequired.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      _buildSummaryChip(
+                                        label: 'Insumos: ${allRequired.length}',
+                                        color: AppColors.primaryDark,
+                                        bg: AppColors.primaryContainer.withValues(alpha: 0.6),
+                                      ),
+                                      _buildSummaryChip(
+                                        label: 'Em falta: $missingTotalCount',
+                                        color: AppColors.stockZero,
+                                        bg: const Color(0xFFFEE2E2),
+                                      ),
+                                      _buildSummaryChip(
+                                        label: 'Suficientes em estoque: $sufficientTotalCount',
+                                        color: AppColors.stockNormal,
+                                        bg: const Color(0xFFDCFCE7),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                                 const SizedBox(height: 10),
                                 Expanded(
                                   child: selections.isEmpty
@@ -1154,6 +1413,28 @@ class _BomReportDialogState extends State<BomReportDialog>
           },
         );
       },
+    );
+  }
+
+  Widget _buildSummaryChip({
+    required String label,
+    required Color color,
+    required Color bg,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(7),
+      ),
+      child: Text(
+        label,
+        style: GoogleFonts.inter(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
     );
   }
 }

@@ -1621,10 +1621,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         onPressed: () => _openGroupsScreen(),
                       ),
 
-                      // Botão Relatório de Insumos para Montagem (BOM)
+                      // Botão Relatório de Necessidade (Insumos / Lista de Materiais)
                       IconButton(
                         icon: const Icon(Icons.schema_outlined),
-                        tooltip: 'Relatório de Insumos para Montagem (Lista de Materiais)',
+                        tooltip: 'Relatório de Necessidade (Insumos para Montagem)',
                         onPressed: () => BomReportDialog.show(context),
                       ),
 
@@ -1809,7 +1809,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                 children: [
                                   Icon(Icons.schema_outlined, size: 18, color: Color(0xFF059669)),
                                   SizedBox(width: 10),
-                                  Text('Relatório de Insumos'),
+                                  Text('Relatório de Necessidade'),
                                 ],
                               ),
                             ),

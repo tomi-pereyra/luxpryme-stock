@@ -10,6 +10,7 @@ import '../../data/models/product_group_model.dart';
 import '../../data/models/product_model.dart';
 import '../../data/services/inventory_service.dart';
 import 'widgets/add_to_cart_dialog.dart';
+import 'widgets/bom_report_dialog.dart';
 import 'widgets/cart_modal.dart';
 import 'widgets/category_stock_dialogs.dart';
 import 'widgets/group_report_dialog.dart';
@@ -33,9 +34,30 @@ class _GroupsScreenState extends State<GroupsScreen> {
   String _searchQuery = '';
   late String _selectedSectorId;
   bool _onlyBelowMin = false;
+  bool _onlyLowStockProducts = false;
   String? _highlightedGroupId;
   // Todos os grupos iniciam sempre colapsados; expandem apenas quando clicados na seta.
   final Set<String> _expandedGroupIds = {};
+  List<ProductGroupModel> _latestFilteredGroups = const [];
+
+  bool _isItemLowStock(ProductModel prod, double effectiveQty) {
+    return effectiveQty <= 0 || effectiveQty <= prod.minQuantity;
+  }
+
+  void _openNeedReportFromGroups() {
+    final allGroups = InventoryService.instance.currentProductGroups;
+    final targetGroups = _latestFilteredGroups.isNotEmpty ? _latestFilteredGroups : allGroups;
+    final preset = BomReportDialog.buildGroupPreset(
+      groups: targetGroups,
+      groupItems: InventoryService.instance.currentProductGroupItems,
+      products: InventoryService.instance.currentProducts,
+    );
+    BomReportDialog.show(
+      context,
+      fromGroups: true,
+      groupPreset: preset,
+    );
+  }
 
   Color _groupSectorColor(ProductGroupModel group) {
     if (group.masterCategory == 'todas') return AppColors.primary;
@@ -266,6 +288,11 @@ class _GroupsScreenState extends State<GroupsScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Relatório de Necessidade (Insumos dos Grupos)',
+            icon: const Icon(Icons.schema_outlined, color: Color(0xFF059669)),
+            onPressed: _openNeedReportFromGroups,
+          ),
+          IconButton(
             tooltip: 'Relatório Detalhado de Grupos (PDF / Compra)',
             icon: const Icon(Icons.assessment_outlined),
             onPressed: () => GroupReportDialog.show(
@@ -328,7 +355,10 @@ class _GroupsScreenState extends State<GroupsScreen> {
                       }
 
                       // Calcula total por grupo (respeitando vínculos por categoria específica)
+                      // e detecta grupos com produtos em estoque baixo/zerado
                       final Map<String, double> groupTotals = {};
+                      final Set<String> groupsWithLowStockItems = {};
+                      final Set<String> distinctLowStockLinkKeys = {};
                       int belowMinCount = 0;
                       for (final g in allGroups) {
                         double sum = 0;
@@ -336,14 +366,21 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         for (final l in (linksByGroup[g.id] ?? const <ProductGroupItemModel>[])) {
                           if (!seen.add(l.uniqueLinkKey)) continue;
                           final p = productById[l.productId];
-                          if (p != null && !p.isArchived) sum += l.effectiveQuantityFor(p);
+                          if (p == null || p.isArchived) continue;
+                          final effQty = l.effectiveQuantityFor(p);
+                          sum += effQty;
+                          if (_isItemLowStock(p, effQty)) {
+                            groupsWithLowStockItems.add(g.id);
+                            distinctLowStockLinkKeys.add(l.uniqueLinkKey);
+                          }
                         }
                         sum = (sum * 1000).roundToDouble() / 1000;
                         groupTotals[g.id] = sum;
                         if (g.isBelowMinStock(sum)) belowMinCount++;
                       }
+                      final lowStockItemsCount = distinctLowStockLinkKeys.length;
 
-                      // Filtra grupos por setor, estoque mínimo e busca
+                      // Filtra grupos por setor, estoque mínimo, produtos com estoque baixo e busca
                       final normQuery = ProductModel.normalizeSearchText(_searchQuery);
                       final filteredGroups = allGroups.where((g) {
                         if (_selectedSectorId != 'todas' &&
@@ -352,6 +389,9 @@ class _GroupsScreenState extends State<GroupsScreen> {
                           return false;
                         }
                         if (_onlyBelowMin && !g.isBelowMinStock(groupTotals[g.id] ?? 0)) {
+                          return false;
+                        }
+                        if (_onlyLowStockProducts && !groupsWithLowStockItems.contains(g.id)) {
                           return false;
                         }
                         if (normQuery.isEmpty) return true;
@@ -379,6 +419,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         }
                         return false;
                       }).toList();
+
+                      _latestFilteredGroups = filteredGroups;
 
                       // Coloca o grupo destacado (se aberto via badge do card) no topo
                       if (_highlightedGroupId != null) {
@@ -408,11 +450,14 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                           padding: const EdgeInsets.only(right: 8),
                                           child: ChoiceChip(
                                             label: Text('Todos (${allGroups.length})'),
-                                            selected: _selectedSectorId == 'todas' && !_onlyBelowMin,
+                                            selected: _selectedSectorId == 'todas' &&
+                                                !_onlyBelowMin &&
+                                                !_onlyLowStockProducts,
                                             selectedColor: AppColors.primaryContainer,
                                             onSelected: (_) => setState(() {
                                               _selectedSectorId = 'todas';
                                               _onlyBelowMin = false;
+                                              _onlyLowStockProducts = false;
                                             }),
                                           ),
                                         ),
@@ -426,7 +471,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                                   ? AppColors.stockZero
                                                   : const Color(0xFFD97706),
                                             ),
-                                            label: Text('Abaixo do Mínimo ($belowMinCount)'),
+                                            label: Text('Grupos Abaixo do Mínimo ($belowMinCount)'),
                                             selected: _onlyBelowMin,
                                             selectedColor: const Color(0xFFFEE2E2),
                                             checkmarkColor: AppColors.stockZero,
@@ -441,6 +486,34 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                             ),
                                             onSelected: (v) =>
                                                 setState(() => _onlyBelowMin = v),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 8),
+                                          child: FilterChip(
+                                            avatar: Icon(
+                                              Icons.inventory_2_outlined,
+                                              size: 15,
+                                              color: _onlyLowStockProducts
+                                                  ? const Color(0xFFB45309)
+                                                  : const Color(0xFFD97706),
+                                            ),
+                                            label: Text(
+                                                'Produtos Estoque Baixo ($lowStockItemsCount)'),
+                                            selected: _onlyLowStockProducts,
+                                            selectedColor: const Color(0xFFFEF3C7),
+                                            checkmarkColor: const Color(0xFFB45309),
+                                            labelStyle: GoogleFonts.inter(
+                                              fontSize: 12,
+                                              fontWeight: _onlyLowStockProducts
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w600,
+                                              color: _onlyLowStockProducts
+                                                  ? const Color(0xFFB45309)
+                                                  : AppColors.textPrimary,
+                                            ),
+                                            onSelected: (v) =>
+                                                setState(() => _onlyLowStockProducts = v),
                                           ),
                                         ),
                                         ...masterCats.map((mc) {
@@ -994,63 +1067,98 @@ class _GroupsScreenState extends State<GroupsScreen> {
                 ),
               )
             else ...[
-              if (resolvedRows.length > 1)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-                  color: AppColors.background,
-                  child: Row(
+              Builder(
+                builder: (context) {
+                  final displayedRows = _onlyLowStockProducts
+                      ? resolvedRows
+                          .where((r) => _isItemLowStock(r.product, r.effectiveQty))
+                          .toList()
+                      : resolvedRows;
+                  final canReorderHere = !_onlyLowStockProducts && displayedRows.length > 1;
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(Icons.drag_indicator_rounded,
-                          size: 14, color: AppColors.textMuted),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Arraste os itens para cima ou para baixo para reordenar dentro deste grupo.',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            color: AppColors.textSecondary,
+                      if (_onlyLowStockProducts)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                          color: const Color(0xFFFEF3C7),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.filter_alt_outlined,
+                                  size: 14, color: Color(0xFFB45309)),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Filtro ativo: exibindo ${displayedRows.length} de ${resolvedRows.length} item(ns) com estoque baixo/zerado.',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF92400E),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (displayedRows.length > 1)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                          color: AppColors.background,
+                          child: Row(
+                            children: [
+                              const Icon(Icons.drag_indicator_rounded,
+                                  size: 14, color: AppColors.textMuted),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  'Arraste os itens para cima ou para baixo para reordenar dentro deste grupo.',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ReorderableListView.builder(
-                primary: false,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                buildDefaultDragHandles: false,
-                itemCount: resolvedRows.length,
-                proxyDecorator: (child, index, animation) {
-                  return Material(
-                    elevation: 6,
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    shadowColor: Colors.black26,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: sectorColor.withValues(alpha: 0.6),
-                          width: 1.5,
-                        ),
-                      ),
-                      child: child,
-                    ),
-                  );
-                },
-                onReorderItem: (oldIndex, newIndex) {
-                  if (oldIndex == newIndex) return;
-                  final orderedIds = resolvedRows.map((r) => r.link.id).toList();
-                  final moved = orderedIds.removeAt(oldIndex);
-                  orderedIds.insert(newIndex, moved);
-                  InventoryService.instance.reorderGroupItems(group.id, orderedIds);
-                },
-                itemBuilder: (context, idx) {
-                  final row = resolvedRows[idx];
-                  final prod = row.product;
-                  final link = row.link;
-                  final code = (prod.internalCode ?? prod.code ?? '').trim();
+                      ReorderableListView.builder(
+                        primary: false,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        itemCount: displayedRows.length,
+                        proxyDecorator: (child, index, animation) {
+                          return Material(
+                            elevation: 6,
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                            shadowColor: Colors.black26,
+                            child: Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: sectorColor.withValues(alpha: 0.6),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: child,
+                            ),
+                          );
+                        },
+                        onReorderItem: (oldIndex, newIndex) {
+                          if (!canReorderHere || oldIndex == newIndex) return;
+                          final orderedIds = displayedRows.map((r) => r.link.id).toList();
+                          final moved = orderedIds.removeAt(oldIndex);
+                          orderedIds.insert(newIndex, moved);
+                          InventoryService.instance.reorderGroupItems(group.id, orderedIds);
+                        },
+                        itemBuilder: (context, idx) {
+                          final row = displayedRows[idx];
+                          final prod = row.product;
+                          final link = row.link;
+                          final code = (prod.internalCode ?? prod.code ?? '').trim();
+                          final isRowLow = _isItemLowStock(prod, row.effectiveQty);
 
                   final infoColumn = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1103,16 +1211,63 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                 ],
                               ),
                             ),
-                          Text(
-                            prod.name,
-                            style: GoogleFonts.inter(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                        ],
-                      ),
+                                  Text(
+                                    prod.name,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  if (isRowLow)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: row.effectiveQty <= 0
+                                            ? const Color(0xFFFEE2E2)
+                                            : const Color(0xFFFEF3C7),
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      child: Text(
+                                        row.effectiveQty <= 0 ? 'ZERADO' : 'ESTOQUE BAIXO',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: row.effectiveQty <= 0
+                                              ? AppColors.stockZero
+                                              : const Color(0xFFB45309),
+                                        ),
+                                      ),
+                                    ),
+                                  if (link.excludeFromNeedReport)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 1.5),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF1F5F9),
+                                        borderRadius: BorderRadius.circular(5),
+                                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.block_outlined,
+                                              size: 10.5, color: Color(0xFF64748B)),
+                                          const SizedBox(width: 3),
+                                          Text(
+                                            'Fora do Rel. Necessidade',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: const Color(0xFF475569),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
                       const SizedBox(height: 3),
                       Wrap(
                         spacing: 8,
@@ -1250,6 +1405,41 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         ),
                       ),
                       IconButton(
+                        tooltip: link.excludeFromNeedReport
+                            ? 'Fora do Relatório de Necessidade — clique para incluir'
+                            : 'No Relatório de Necessidade — clique para deixar fora',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          link.excludeFromNeedReport
+                              ? Icons.block_outlined
+                              : Icons.fact_check_outlined,
+                          size: 19,
+                          color: link.excludeFromNeedReport
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFF059669),
+                        ),
+                        onPressed: () async {
+                          final nextExclude = !link.excludeFromNeedReport;
+                          await InventoryService.instance.setGroupItemExcludeFromNeedReport(
+                            groupId: group.id,
+                            linkId: link.id,
+                            exclude: nextExclude,
+                          );
+                          if (context.mounted) {
+                            AppSnackBar.show(
+                              context,
+                              backgroundColor: nextExclude
+                                  ? const Color(0xFF475569)
+                                  : AppColors.stockNormal,
+                              message: nextExclude
+                                  ? '"${prod.name}" marcado para ficar FORA dos relatórios de necessidade.'
+                                  : '"${prod.name}" incluído novamente nos relatórios de necessidade.',
+                              duration: const Duration(milliseconds: 2200),
+                            );
+                          }
+                        },
+                      ),
+                      IconButton(
                         tooltip: 'Remover do grupo (mantém no estoque)',
                         visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.link_off, size: 18, color: AppColors.textMuted),
@@ -1267,32 +1457,36 @@ class _GroupsScreenState extends State<GroupsScreen> {
 
                   final dragHandle = ReorderableDragStartListener(
                     index: idx,
+                    enabled: canReorderHere,
                     child: MouseRegion(
-                      cursor: SystemMouseCursors.grab,
+                      cursor: canReorderHere ? SystemMouseCursors.grab : SystemMouseCursors.basic,
                       child: Container(
                         width: 34,
                         height: 38,
                         color: Colors.transparent,
                         alignment: Alignment.center,
-                        child: const Icon(
+                        child: Icon(
                           Icons.drag_indicator_rounded,
                           size: 20,
-                          color: AppColors.textMuted,
+                          color: canReorderHere
+                              ? AppColors.textMuted
+                              : AppColors.textMuted.withValues(alpha: 0.3),
                         ),
                       ),
                     ),
                   );
 
                   void moveItemBy(int delta) {
+                    if (!canReorderHere) return;
                     final targetIdx = idx + delta;
-                    if (targetIdx < 0 || targetIdx >= resolvedRows.length) return;
-                    final orderedIds = resolvedRows.map((r) => r.link.id).toList();
+                    if (targetIdx < 0 || targetIdx >= displayedRows.length) return;
+                    final orderedIds = displayedRows.map((r) => r.link.id).toList();
                     final moved = orderedIds.removeAt(idx);
                     orderedIds.insert(targetIdx, moved);
                     InventoryService.instance.reorderGroupItems(group.id, orderedIds);
                   }
 
-                  final Widget? quickOrderButtons = resolvedRows.length > 1
+                  final Widget? quickOrderButtons = canReorderHere
                       ? Padding(
                           padding: const EdgeInsets.only(right: 4),
                           child: Column(
@@ -1314,13 +1508,13 @@ class _GroupsScreenState extends State<GroupsScreen> {
                               ),
                               InkWell(
                                 borderRadius: BorderRadius.circular(4),
-                                onTap: idx < resolvedRows.length - 1 ? () => moveItemBy(1) : null,
+                                onTap: idx < displayedRows.length - 1 ? () => moveItemBy(1) : null,
                                 child: Padding(
                                   padding: const EdgeInsets.all(1),
                                   child: Icon(
                                     Icons.keyboard_arrow_down_rounded,
                                     size: 17,
-                                    color: idx < resolvedRows.length - 1
+                                    color: idx < displayedRows.length - 1
                                         ? AppColors.textSecondary
                                         : AppColors.textMuted.withValues(alpha: 0.35),
                                   ),
@@ -1346,6 +1540,7 @@ class _GroupsScreenState extends State<GroupsScreen> {
                             children: [
                               ReorderableDelayedDragStartListener(
                                 index: idx,
+                                enabled: canReorderHere,
                                 child: Container(
                                   width: double.infinity,
                                   color: Colors.transparent,
@@ -1370,22 +1565,26 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         Expanded(
                           child: ReorderableDragStartListener(
                             index: idx,
+                            enabled: canReorderHere,
                             child: MouseRegion(
-                              cursor: SystemMouseCursors.grab,
+                              cursor: canReorderHere
+                                  ? SystemMouseCursors.grab
+                                  : SystemMouseCursors.basic,
                               child: Container(
                                 color: Colors.transparent,
                                 padding: const EdgeInsets.symmetric(vertical: 2),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    const Padding(
-                                      padding: EdgeInsets.only(right: 10, left: 2),
-                                      child: Icon(
-                                        Icons.drag_indicator_rounded,
-                                        size: 20,
-                                        color: AppColors.textMuted,
+                                    if (canReorderHere)
+                                      const Padding(
+                                        padding: EdgeInsets.only(right: 10, left: 2),
+                                        child: Icon(
+                                          Icons.drag_indicator_rounded,
+                                          size: 20,
+                                          color: AppColors.textMuted,
+                                        ),
                                       ),
-                                    ),
                                     Expanded(child: infoColumn),
                                   ],
                                 ),
@@ -1402,13 +1601,19 @@ class _GroupsScreenState extends State<GroupsScreen> {
                   return Container(
                     key: ValueKey('group-item-${link.id}'),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: link.excludeFromNeedReport
+                          ? const Color(0xFFF8FAFC)
+                          : Colors.white,
                       border: idx > 0
                           ? const Border(top: BorderSide(color: AppColors.border))
                           : null,
                     ),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     child: rowContent,
+                  );
+                },
+              ),
+                    ],
                   );
                 },
               ),
@@ -1680,7 +1885,8 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
 
   // uniqueLinkKey ('productId::' ou 'productId::categoryKey') -> stageLabel controller
   final Map<String, TextEditingController> _selectedStageControllers = {};
-  final Map<String, ({String productId, String? categoryKey})> _selectedMeta = {};
+  final Map<String, ({String productId, String? categoryKey, bool excludeFromNeedReport})>
+      _selectedMeta = {};
   final List<String> _selectedOrder = [];
 
   @override
@@ -1692,7 +1898,11 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
       final key = link.uniqueLinkKey;
       if (_selectedMeta.containsKey(key)) continue;
       _selectedOrder.add(key);
-      _selectedMeta[key] = (productId: link.productId, categoryKey: link.categoryKey);
+      _selectedMeta[key] = (
+        productId: link.productId,
+        categoryKey: link.categoryKey,
+        excludeFromNeedReport: link.excludeFromNeedReport,
+      );
       _selectedStageControllers[key] =
           TextEditingController(text: link.stageLabel ?? '');
     }
@@ -1750,7 +1960,11 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
         }
 
         _selectedOrder.add(key);
-        _selectedMeta[key] = (productId: productId, categoryKey: cleanCat);
+        _selectedMeta[key] = (
+          productId: productId,
+          categoryKey: cleanCat,
+          excludeFromNeedReport: false,
+        );
         _selectedStageControllers[key] = TextEditingController();
       }
     });
@@ -1767,6 +1981,7 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
               productId: meta.productId,
               categoryKey: meta.categoryKey,
               stageLabel: _selectedStageControllers[key]?.text.trim(),
+              excludeFromNeedReport: meta.excludeFromNeedReport,
             );
           })
           .toList();

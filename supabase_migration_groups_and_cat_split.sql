@@ -48,8 +48,11 @@ CREATE TABLE IF NOT EXISTS public.product_group_items (
 );
 
 -- Migração Segura: suporta vincular categorias específicas de um item dividido a grupos diferentes
+-- e marcar itens do grupo para ficarem fora dos Relatórios de Necessidade
 ALTER TABLE public.product_group_items
     ADD COLUMN IF NOT EXISTS category_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.product_group_items
+    ADD COLUMN IF NOT EXISTS exclude_from_need_report BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.product_group_items
     DROP CONSTRAINT IF EXISTS unique_group_product;
 CREATE UNIQUE INDEX IF NOT EXISTS unique_group_product_category

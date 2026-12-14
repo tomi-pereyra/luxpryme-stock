@@ -131,11 +131,15 @@ class GroupItemInput {
   /// (ID de categoria global ou chave particular `__local__:<Nome>`).
   /// Quando nulo/vazio, vincula o saldo total do item.
   final String? categoryKey;
+  /// Quando `true`, este item é ignorado automaticamente nos Relatórios de Necessidade
+  /// gerados a partir da aba de Grupos (ex.: placas já prontas).
+  final bool excludeFromNeedReport;
 
   const GroupItemInput({
     required this.productId,
     this.stageLabel,
     this.categoryKey,
+    this.excludeFromNeedReport = false,
   });
 
   String? get normalizedCategoryKey {
@@ -152,6 +156,7 @@ class GroupItemInput {
 class ProductGroupItemModel {
   static const String _stageCategoryPrefix = '[[cat:';
   static const String _stageCategorySuffix = ']]';
+  static const String _stageExcludeNeedMarker = '[[no_need]]';
 
   final String id;
   final String groupId;
@@ -160,6 +165,8 @@ class ProductGroupItemModel {
   /// Chave da categoria específica dentro de `product.categoryQuantities`
   /// (ID global ou `__local__:<Nome>`). Quando nula, contabiliza o item inteiro.
   final String? categoryKey;
+  /// Quando `true`, este item fica fora dos relatórios de necessidade gerados na aba Grupos.
+  final bool excludeFromNeedReport;
   final int sortOrder;
   final DateTime? createdAt;
 
@@ -169,6 +176,7 @@ class ProductGroupItemModel {
     required this.productId,
     this.stageLabel,
     this.categoryKey,
+    this.excludeFromNeedReport = false,
     this.sortOrder = 0,
     this.createdAt,
   });
@@ -216,43 +224,76 @@ class ProductGroupItemModel {
     return 0.0;
   }
 
-  /// Decodifica `category_key` nativo ou fallback legado embutido em `stage_label`
-  /// (`[[cat:<chave>]]<rótulo>`), garantindo compatibilidade mesmo antes da migração SQL.
-  static ({String? categoryKey, String? stageLabel}) decodeStageAndCategory({
+  /// Decodifica `category_key` e `exclude_from_need_report` nativos ou marcadores
+  /// legados embutidos em `stage_label` (`[[cat:<chave>]]` e `[[no_need]]`),
+  /// garantindo compatibilidade mesmo antes da migração SQL no Supabase.
+  static ({String? categoryKey, String? stageLabel, bool excludeFromNeedReport})
+      decodeStageAndCategory({
     String? rawCategoryKey,
     String? rawStageLabel,
+    bool? rawExcludeFromNeedReport,
   }) {
     String? catKey = normalizeCategoryKey(rawCategoryKey);
+    bool excludeNeed = rawExcludeFromNeedReport ?? false;
     String? stage = rawStageLabel?.trim();
     if (stage != null && stage.isEmpty) stage = null;
 
-    if (stage != null && stage.startsWith(_stageCategoryPrefix)) {
-      final endIdx = stage.indexOf(_stageCategorySuffix);
-      if (endIdx > _stageCategoryPrefix.length) {
-        final embeddedCat = stage.substring(_stageCategoryPrefix.length, endIdx).trim();
-        catKey ??= normalizeCategoryKey(embeddedCat);
-        final remaining = stage.substring(endIdx + _stageCategorySuffix.length).trim();
-        stage = remaining.isEmpty ? null : remaining;
+    if (stage != null) {
+      var remaining = stage;
+      while (true) {
+        if (remaining.startsWith(_stageCategoryPrefix)) {
+          final endIdx = remaining.indexOf(_stageCategorySuffix);
+          if (endIdx > _stageCategoryPrefix.length) {
+            final embeddedCat =
+                remaining.substring(_stageCategoryPrefix.length, endIdx).trim();
+            catKey ??= normalizeCategoryKey(embeddedCat);
+            remaining = remaining.substring(endIdx + _stageCategorySuffix.length).trim();
+            continue;
+          }
+        }
+        if (remaining.startsWith(_stageExcludeNeedMarker)) {
+          excludeNeed = true;
+          remaining = remaining.substring(_stageExcludeNeedMarker.length).trim();
+          continue;
+        }
+        break;
       }
+      stage = remaining.isEmpty ? null : remaining;
     }
-    return (categoryKey: catKey, stageLabel: stage);
+    return (
+      categoryKey: catKey,
+      stageLabel: stage,
+      excludeFromNeedReport: excludeNeed,
+    );
   }
 
-  /// Gera o valor de `stage_label` embutindo `categoryKey` caso o banco ainda não
-  /// possua a coluna `category_key`.
-  String? encodeStageLabelForFallback() {
+  /// Gera o valor de `stage_label` embutindo `categoryKey` e/ou `excludeFromNeedReport`
+  /// caso o banco ainda não possua as colunas correspondentes.
+  String? encodeStageLabelForFallback({
+    bool includeCategoryMarker = true,
+    bool includeExcludeMarker = true,
+  }) {
+    final buf = StringBuffer();
     final cleanCat = normalizeCategoryKey(categoryKey);
-    final cleanStage = stageLabel?.trim();
-    if (cleanCat == null) {
-      return (cleanStage == null || cleanStage.isEmpty) ? null : cleanStage;
+    if (includeCategoryMarker && cleanCat != null) {
+      buf.write('$_stageCategoryPrefix$cleanCat$_stageCategorySuffix');
     }
-    return '$_stageCategoryPrefix$cleanCat$_stageCategorySuffix${cleanStage ?? ''}';
+    if (includeExcludeMarker && excludeFromNeedReport) {
+      buf.write(_stageExcludeNeedMarker);
+    }
+    final cleanStage = stageLabel?.trim();
+    if (cleanStage != null && cleanStage.isNotEmpty) {
+      buf.write(cleanStage);
+    }
+    final result = buf.toString();
+    return result.isEmpty ? null : result;
   }
 
   factory ProductGroupItemModel.fromMap(Map<String, dynamic> map) {
     final decoded = decodeStageAndCategory(
       rawCategoryKey: map['category_key']?.toString(),
       rawStageLabel: map['stage_label']?.toString(),
+      rawExcludeFromNeedReport: map['exclude_from_need_report'] as bool?,
     );
     return ProductGroupItemModel(
       id: map['id']?.toString() ?? '',
@@ -260,6 +301,7 @@ class ProductGroupItemModel {
       productId: map['product_id']?.toString() ?? '',
       stageLabel: decoded.stageLabel,
       categoryKey: decoded.categoryKey,
+      excludeFromNeedReport: decoded.excludeFromNeedReport,
       sortOrder: (map['sort_order'] as num?)?.toInt() ?? 0,
       createdAt: map['created_at'] != null
           ? DateTime.tryParse(map['created_at'].toString())
@@ -280,6 +322,7 @@ class ProductGroupItemModel {
         'category_key': cleanCat ?? ''
       else
         'category_key': ?cleanCat,
+      'exclude_from_need_report': excludeFromNeedReport,
       'sort_order': sortOrder,
       if (!forDatabaseInsert && createdAt != null)
         'created_at': createdAt!.toIso8601String(),
@@ -294,6 +337,7 @@ class ProductGroupItemModel {
     bool clearStageLabel = false,
     String? categoryKey,
     bool clearCategoryKey = false,
+    bool? excludeFromNeedReport,
     int? sortOrder,
     DateTime? createdAt,
   }) {
@@ -305,6 +349,7 @@ class ProductGroupItemModel {
       categoryKey: clearCategoryKey
           ? null
           : (categoryKey != null ? normalizeCategoryKey(categoryKey) : this.categoryKey),
+      excludeFromNeedReport: excludeFromNeedReport ?? this.excludeFromNeedReport,
       sortOrder: sortOrder ?? this.sortOrder,
       createdAt: createdAt ?? this.createdAt,
     );

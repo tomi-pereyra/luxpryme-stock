@@ -4325,6 +4325,7 @@ class InventoryService {
             ? entry.stageLabel!.trim()
             : null,
         categoryKey: entry.normalizedCategoryKey,
+        excludeFromNeedReport: entry.excludeFromNeedReport,
         sortOrder: createdLinks.length,
         createdAt: now,
       ));
@@ -4515,6 +4516,7 @@ class InventoryService {
             ? entry.stageLabel!.trim()
             : null,
         categoryKey: entry.normalizedCategoryKey,
+        excludeFromNeedReport: entry.excludeFromNeedReport,
         sortOrder: newLinks.length,
         createdAt: now,
       ));
@@ -4592,6 +4594,66 @@ class InventoryService {
     } catch (e) {
       debugPrint('Aviso ao sincronizar reordenação de itens no Supabase: $e');
       await _syncGroupItemsToSupabase(groupId, reordered);
+    }
+  }
+
+  /// Marca ou desmarca um item dentro de um grupo para ficar fora dos Relatórios de Necessidade.
+  Future<void> setGroupItemExcludeFromNeedReport({
+    required String groupId,
+    required String linkId,
+    required bool exclude,
+  }) async {
+    final idx = _productGroupItems.indexWhere(
+      (l) => l.groupId == groupId && l.id == linkId,
+    );
+    if (idx == -1) return;
+
+    final updated = _productGroupItems[idx].copyWith(excludeFromNeedReport: exclude);
+    _productGroupItems[idx] = updated;
+    _invalidateGroupCaches();
+    _emitGroupStreams();
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+
+    if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(groupId)) {
+      unawaited(_syncUpdateGroupItemExcludeNeedToSupabase(groupId, updated));
+    }
+  }
+
+  Future<void> _syncUpdateGroupItemExcludeNeedToSupabase(
+    String groupId,
+    ProductGroupItemModel updated,
+  ) async {
+    if (_client == null || _isLocalMode) return;
+    if (!ProductModel.uuidRegex.hasMatch(updated.id)) {
+      await _syncGroupItemsToSupabase(groupId, getItemsForGroup(groupId));
+      return;
+    }
+    try {
+      await _client!
+          .from(AppConstants.tableProductGroupItems)
+          .update({'exclude_from_need_report': updated.excludeFromNeedReport})
+          .eq('id', updated.id);
+    } catch (e) {
+      // Fallback caso a coluna `exclude_from_need_report` ainda não exista no Supabase
+      if (e.toString().contains('exclude_from_need_report') ||
+          e.toString().contains('PGRST204')) {
+        try {
+          await _client!
+              .from(AppConstants.tableProductGroupItems)
+              .update({
+                'stage_label': updated.encodeStageLabelForFallback(
+                  includeCategoryMarker: false,
+                  includeExcludeMarker: true,
+                ),
+              })
+              .eq('id', updated.id);
+        } catch (e2) {
+          debugPrint('Aviso ao sincronizar flag de necessidade (fallback): $e2');
+          await _syncGroupItemsToSupabase(groupId, getItemsForGroup(groupId));
+        }
+      } else {
+        debugPrint('Aviso ao sincronizar flag de necessidade no Supabase: $e');
+      }
     }
   }
 
@@ -4696,11 +4758,12 @@ class InventoryService {
       final validLinks = links.where((l) => ProductModel.uuidRegex.hasMatch(l.productId)).toList();
       if (validLinks.isEmpty) return;
 
-      final rowsWithCategoryKey = validLinks
+      final rowsFull = validLinks
           .map((l) => {
                 'group_id': groupId,
                 'product_id': l.productId,
                 'category_key': ProductGroupItemModel.normalizeCategoryKey(l.categoryKey) ?? '',
+                'exclude_from_need_report': l.excludeFromNeedReport,
                 if (l.stageLabel != null && l.stageLabel!.isNotEmpty)
                   'stage_label': l.stageLabel,
                 'sort_order': l.sortOrder,
@@ -4708,15 +4771,40 @@ class InventoryService {
           .toList();
 
       try {
-        await _client!.from(AppConstants.tableProductGroupItems).insert(rowsWithCategoryKey);
+        await _client!.from(AppConstants.tableProductGroupItems).insert(rowsFull);
       } catch (e) {
-        // Fallback automático caso a coluna `category_key` ainda não tenha sido criada no Supabase
-        if (e.toString().contains('category_key') || e.toString().contains('PGRST204')) {
+        final msg = e.toString();
+        final missingExcludeCol = msg.contains('exclude_from_need_report');
+        final missingCatCol = msg.contains('category_key');
+        // Fallback 1: tem `category_key` mas ainda não tem `exclude_from_need_report`
+        if (missingExcludeCol && !missingCatCol) {
+          final rowsWithoutExclude = validLinks
+              .map((l) {
+                final encodedStage = l.encodeStageLabelForFallback(
+                  includeCategoryMarker: false,
+                  includeExcludeMarker: true,
+                );
+                return {
+                  'group_id': groupId,
+                  'product_id': l.productId,
+                  'category_key': ProductGroupItemModel.normalizeCategoryKey(l.categoryKey) ?? '',
+                  if (encodedStage != null && encodedStage.isNotEmpty)
+                    'stage_label': encodedStage,
+                  'sort_order': l.sortOrder,
+                };
+              })
+              .toList();
+          await _client!.from(AppConstants.tableProductGroupItems).insert(rowsWithoutExclude);
+        } else if (missingCatCol || missingExcludeCol || msg.contains('PGRST204')) {
+          // Fallback 2: banco ainda sem `category_key` e/ou `exclude_from_need_report`
           final seenFallbackProducts = <String>{};
           final fallbackRows = <Map<String, dynamic>>[];
           for (final l in validLinks) {
             if (!seenFallbackProducts.add(l.productId)) continue;
-            final encodedStage = l.encodeStageLabelForFallback();
+            final encodedStage = l.encodeStageLabelForFallback(
+              includeCategoryMarker: true,
+              includeExcludeMarker: true,
+            );
             fallbackRows.add({
               'group_id': groupId,
               'product_id': l.productId,

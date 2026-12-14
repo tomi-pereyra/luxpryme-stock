@@ -2566,5 +2566,139 @@ void main() {
         });
       },
     );
+
+    test('Relatório de Necessidade nos Grupos: pré-seleciona saldo em estoque, ignora marcados fora e calcula falta de insumos', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      const insumoLed = ProductModel(
+        id: 'need-insumo-led',
+        name: 'LED 5050 Necessidade',
+        internalCode: 'NL-1',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 120,
+      );
+      const placaSmd = ProductModel(
+        id: 'need-placa-smd',
+        name: 'Placa Só SMD Necessidade',
+        internalCode: 'NP-1',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 40,
+      );
+      const placaPronta = ProductModel(
+        id: 'need-placa-pronta',
+        name: 'Placa Pronta Necessidade',
+        internalCode: 'NP-2',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 25,
+      );
+      const placaZerada = ProductModel(
+        id: 'need-placa-zerada',
+        name: 'Placa Zerada Necessidade',
+        internalCode: 'NP-3',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 0,
+      );
+
+      for (final p in [insumoLed, placaSmd, placaPronta, placaZerada]) {
+        await service.createProduct(p);
+      }
+
+      // Cada Placa Só SMD usa 5 LEDs; Placa Zerada usa 10 LEDs
+      await service.setProductBomItems(placaSmd.id, [
+        (componentProductId: insumoLed.id, quantityPerUnit: 5, notes: null),
+      ]);
+      await service.setProductBomItems(placaPronta.id, [
+        (componentProductId: insumoLed.id, quantityPerUnit: 5, notes: null),
+      ]);
+      await service.setProductBomItems(placaZerada.id, [
+        (componentProductId: insumoLed.id, quantityPerUnit: 10, notes: null),
+      ]);
+
+      final grp = await service.createProductGroup(
+        name: 'Grupo Necessidade Teste',
+        masterCategory: 'eletronica',
+        initialEntries: [
+          GroupItemInput(productId: placaSmd.id, stageLabel: 'Só SMD'),
+          GroupItemInput(productId: placaPronta.id, stageLabel: 'Pronta'),
+          GroupItemInput(productId: placaZerada.id, stageLabel: 'Zerada'),
+        ],
+      );
+
+      // Marca Placa Pronta para ficar FORA dos relatórios de necessidade
+      final linksBefore = service.getItemsForGroup(grp.id);
+      final linkPronta = linksBefore.firstWhere((l) => l.productId == placaPronta.id);
+      await service.setGroupItemExcludeFromNeedReport(
+        groupId: grp.id,
+        linkId: linkPronta.id,
+        exclude: true,
+      );
+
+      final updatedLinkPronta =
+          service.getItemsForGroup(grp.id).firstWhere((l) => l.id == linkPronta.id);
+      expect(updatedLinkPronta.excludeFromNeedReport, isTrue);
+
+      // Fallback [[cat:...]][[no_need]] faz round-trip completo
+      final fallbackModel = ProductGroupItemModel.fromMap({
+        'id': 'fb-1',
+        'group_id': grp.id,
+        'product_id': placaPronta.id,
+        'stage_label': updatedLinkPronta
+            .copyWith(categoryKey: 'cat-x')
+            .encodeStageLabelForFallback(),
+        'sort_order': 1,
+      });
+      expect(fallbackModel.categoryKey, equals('cat-x'));
+      expect(fallbackModel.excludeFromNeedReport, isTrue);
+      expect(fallbackModel.stageLabel, equals('Pronta'));
+
+      // Gera preset automático a partir do grupo
+      final preset = BomReportDialog.buildGroupPreset(
+        groups: [grp],
+        groupItems: service.currentProductGroupItems,
+        products: service.currentProducts,
+      );
+
+      // Placa Só SMD (40 un) pré-selecionada automaticamente; Placa Pronta ignorada; Placa Zerada listada mas sem auto-qtd
+      expect(preset.autoSelectedQuantities, equals({placaSmd.id: 40.0}));
+      expect(preset.allGroupProductIds, containsAll([placaSmd.id, placaZerada.id]));
+      expect(preset.allGroupProductIds, isNot(contains(placaPronta.id)));
+      expect(preset.excludedLinksCount, equals(1));
+
+      // Cálculo de necessidade automático (40x Placa SMD * 5 LEDs = 200 necessários; estoque 120 -> falta 80)
+      final reqAuto = BomReportDialog.calculateRequiredInputs(
+        selections: [
+          BomBuildSelection(
+            product: placaSmd,
+            buildQuantity: preset.autoSelectedQuantities[placaSmd.id]!,
+          ),
+        ],
+        allBomItems: service.currentBomItems,
+        allProducts: service.currentProducts,
+      );
+      expect(reqAuto.length, equals(1));
+      expect(reqAuto.single.totalRequired, equals(200));
+      expect(reqAuto.single.currentStock, equals(120));
+      expect(reqAuto.single.missingQuantity, equals(80));
+
+      // Usuário seleciona manualmente a Placa Zerada (0 em estoque) colocando qtd 15 -> +150 LEDs = 350 necessários (falta 230)
+      final reqWithManualZero = BomReportDialog.calculateRequiredInputs(
+        selections: [
+          BomBuildSelection(product: placaSmd, buildQuantity: 40),
+          BomBuildSelection(product: placaZerada, buildQuantity: 15),
+        ],
+        allBomItems: service.currentBomItems,
+        allProducts: service.currentProducts,
+      );
+      expect(reqWithManualZero.single.totalRequired, equals(350));
+      expect(reqWithManualZero.single.currentStock, equals(120));
+      expect(reqWithManualZero.single.missingQuantity, equals(230));
+
+      await service.deleteProductGroup(grp.id);
+    });
   });
 }
