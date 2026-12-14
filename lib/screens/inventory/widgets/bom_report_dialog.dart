@@ -45,15 +45,20 @@ class BomRequiredComponent {
 }
 
 class GroupNeedReportPreset {
-  /// Produtos nos grupos (não excluídos) que possuem estoque > 0, pré-selecionados
-  /// automaticamente com a quantidade que já existe no estoque.
+  /// Produtos nos grupos (não excluídos) pré-selecionados automaticamente com a
+  /// quantidade herdada da posição anterior dentro do grupo.
   final Map<String, double> autoSelectedQuantities;
 
-  /// Todos os produtos cadastrados nos grupos (não excluídos), incluindo os com estoque 0.
+  /// Todos os produtos cadastrados nos grupos (não excluídos), incluindo os sem
+  /// quantidade automática (ex.: 1ª posição ou posição anterior zerada).
   final Set<String> allGroupProductIds;
 
   /// Nomes dos grupos aos quais cada produto pertence (para exibição informativa).
   final Map<String, List<String>> productGroupNames;
+
+  /// Descrição curta da origem da quantidade automática por produto
+  /// (ex.: "Placa Slim: 3º ← 2º (80 un)").
+  final Map<String, List<String>> quantityOriginHints;
 
   /// Quantidade de vínculos de grupo marcados como "Fora dos relatórios de necessidade".
   final int excludedLinksCount;
@@ -62,6 +67,7 @@ class GroupNeedReportPreset {
     required this.autoSelectedQuantities,
     required this.allGroupProductIds,
     required this.productGroupNames,
+    this.quantityOriginHints = const {},
     required this.excludedLinksCount,
   });
 }
@@ -91,11 +97,15 @@ class BomReportDialog extends StatefulWidget {
   }
 
   /// Monta a pré-seleção automática para o Relatório de Necessidade a partir de [groups].
-  /// - Ignora todos os vínculos marcados com `excludeFromNeedReport == true`.
-  /// - Pré-seleciona automaticamente os produtos que possuem estoque > 0 nos grupos,
-  ///   preenchendo a quantidade com o saldo real (sem duplicar saldo de PCIs compartilhadas).
-  /// - Mantém os itens com estoque 0 listados em [allGroupProductIds] para que o usuário
-  ///   possa marcá-los e digitar manualmente a quantidade desejada.
+  /// - Respeita rigorosamente a ordem (`sortOrder`) das posições dentro de cada grupo
+  ///   (posição 1 = topo, posição N = final).
+  /// - Para cada item a partir da 2ª posição (`idx >= 1`) que NÃO esteja marcado como
+  ///   `excludeFromNeedReport`, pega automaticamente a quantidade em estoque da
+  ///   **posição anterior** (`idx - 1`), mesmo que a posição anterior esteja marcada
+  ///   como "Fora dos relatórios de necessidade".
+  /// - Para a 1ª posição (`idx == 0`): em grupos com 2+ itens, ela é a origem inicial
+  ///   (não há posição anterior), ficando disponível na lista para marcação manual;
+  ///   em grupos com apenas 1 item, usa o próprio saldo como fallback.
   static GroupNeedReportPreset buildGroupPreset({
     required List<ProductGroupModel> groups,
     required List<ProductGroupItemModel> groupItems,
@@ -104,35 +114,86 @@ class BomReportDialog extends StatefulWidget {
     final groupById = {for (final g in groups) g.id: g};
     final productById = {for (final p in products) p.id: p};
 
+    // Agrupa e ordena os links ativos de cada grupo pela posição (`sortOrder`)
+    final linksByGroup = <String, List<({ProductGroupItemModel link, ProductModel product})>>{};
+    for (final link in groupItems) {
+      if (!groupById.containsKey(link.groupId)) continue;
+      final prod = productById[link.productId];
+      if (prod == null || prod.isArchived) continue;
+      (linksByGroup[link.groupId] ??= []).add((link: link, product: prod));
+    }
+    for (final list in linksByGroup.values) {
+      list.sort((a, b) => a.link.sortOrder.compareTo(b.link.sortOrder));
+    }
+
     final autoSelected = <String, double>{};
     final allGroupProdIds = <String>{};
     final prodGroupNames = <String, List<String>>{};
-    final seenLinkKeys = <String>{};
+    final originHints = <String, List<String>>{};
+    final seenTransitions = <String>{};
     int excludedCount = 0;
 
-    for (final link in groupItems) {
-      final grp = groupById[link.groupId];
-      if (grp == null) continue;
-      if (link.excludeFromNeedReport) {
-        excludedCount++;
-        continue;
-      }
-      final prod = productById[link.productId];
-      if (prod == null || prod.isArchived) continue;
+    for (final group in groups) {
+      final rawOrdered = linksByGroup[group.id] ?? const [];
+      if (rawOrdered.isEmpty) continue;
 
-      allGroupProdIds.add(prod.id);
-      final names = prodGroupNames[prod.id] ??= [];
-      if (!names.contains(grp.name)) {
-        names.add(grp.name);
+      // Deduplica mantendo exatamente a ordem das posições visíveis no grupo
+      final ordered = <({ProductGroupItemModel link, ProductModel product})>[];
+      final seenInGroup = <String>{};
+      for (final item in rawOrdered) {
+        if (seenInGroup.add(item.link.uniqueLinkKey)) {
+          ordered.add(item);
+        }
       }
 
-      // Evita somar duas vezes o mesmo produto/categoria quando compartilhado entre grupos
-      if (!seenLinkKeys.add(link.uniqueLinkKey)) continue;
-      final effQty = link.effectiveQuantityFor(prod);
-      if (effQty > 0) {
-        final current = autoSelected[prod.id] ?? 0.0;
-        final combined = ((current + effQty) * 1000).roundToDouble() / 1000;
-        autoSelected[prod.id] = combined > prod.quantity ? prod.quantity : combined;
+      for (int idx = 0; idx < ordered.length; idx++) {
+        final current = ordered[idx];
+        final link = current.link;
+        final prod = current.product;
+
+        if (link.excludeFromNeedReport) {
+          excludedCount++;
+          continue;
+        }
+
+        allGroupProdIds.add(prod.id);
+        final names = prodGroupNames[prod.id] ??= [];
+        if (!names.contains(group.name)) {
+          names.add(group.name);
+        }
+
+        double inheritedQty = 0.0;
+        String? originLabel;
+        String transitionKey;
+
+        if (idx > 0) {
+          // Pega a quantidade em estoque da posição imediatamente anterior (idx - 1),
+          // mesmo que a posição anterior esteja marcada para ficar fora do relatório.
+          final prev = ordered[idx - 1];
+          inheritedQty = prev.link.effectiveQuantityFor(prev.product);
+          transitionKey = '${prev.link.uniqueLinkKey}->${link.uniqueLinkKey}';
+          final fmtPrev = ProductModel.formatQuantity(inheritedQty, useThousandSeparator: true);
+          originLabel =
+              '${group.name}: ${idx + 1}º ← $idxº ($fmtPrev ${prev.product.unitSymbol})';
+        } else if (ordered.length == 1) {
+          // Grupo com apenas 1 item (sem estágio anterior): usa saldo próprio
+          inheritedQty = link.effectiveQuantityFor(prod);
+          transitionKey = 'single::${link.uniqueLinkKey}';
+          final fmtSelf = ProductModel.formatQuantity(inheritedQty, useThousandSeparator: true);
+          originLabel = '${group.name}: 1º ($fmtSelf ${prod.unitSymbol})';
+        } else {
+          // 1ª posição em grupo com múltiplos estágios: não há posição anterior
+          continue;
+        }
+
+        if (inheritedQty > 0 && seenTransitions.add(transitionKey)) {
+          final acc = autoSelected[prod.id] ?? 0.0;
+          autoSelected[prod.id] = ((acc + inheritedQty) * 1000).roundToDouble() / 1000;
+          final hints = originHints[prod.id] ??= [];
+          if (!hints.contains(originLabel)) {
+            hints.add(originLabel);
+          }
+        }
       }
     }
 
@@ -140,6 +201,7 @@ class BomReportDialog extends StatefulWidget {
       autoSelectedQuantities: autoSelected,
       allGroupProductIds: allGroupProdIds,
       productGroupNames: prodGroupNames,
+      quantityOriginHints: originHints,
       excludedLinksCount: excludedCount,
     );
   }
@@ -328,10 +390,9 @@ class _BomReportDialogState extends State<BomReportDialog>
         final double defaultQty;
         if (presetQty != null && presetQty > 0) {
           defaultQty = presetQty;
-        } else if (_hasGroupPreset && product.quantity > 0) {
-          defaultQty = product.quantity;
         } else {
-          // Para item sem estoque (0 un) ou modo geral: inicia com 1 editável para digitar a qtd desejada
+          // Para item sem quantidade herdada (ex.: posição anterior zerada ou 1ª posição):
+          // inicia com 1 editável para digitar livremente a quantidade que deseja adicionar.
           defaultQty = 1.0;
         }
         _selectedQtyControllers[product.id] = TextEditingController(
@@ -698,6 +759,8 @@ class _BomReportDialogState extends State<BomReportDialog>
             final groupCandidateIds = widget.groupPreset?.allGroupProductIds ?? const <String>{};
             final productGroupNames =
                 widget.groupPreset?.productGroupNames ?? const <String, List<String>>{};
+            final quantityOriginHints =
+                widget.groupPreset?.quantityOriginHints ?? const <String, List<String>>{};
 
             // Lista de seleção filtrada
             final selectableList = activeProducts.where((p) {
@@ -773,7 +836,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                 ),
                                 Text(
                                   _hasGroupPreset
-                                      ? 'Itens dos grupos pré-carregados com saldo em estoque • ajuste quantidades ou desmarque para ver estoque e falta de cada insumo'
+                                      ? 'Itens dos grupos pré-carregados pela quantidade da posição anterior • ajuste, desmarque ou adicione itens para ver estoque e falta de cada insumo'
                                       : 'Selecione os produtos e quantidades a produzir para ver insumos necessários, estoque atual e o que falta',
                                   style: GoogleFonts.inter(
                                     fontSize: 12,
@@ -844,8 +907,8 @@ class _BomReportDialogState extends State<BomReportDialog>
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
-                                            'Pré-selecionados ${widget.groupPreset!.autoSelectedQuantities.length} produto(s) com saldo nos grupos. '
-                                            'Você pode alterar qualquer quantidade, desmarcar itens ou marcar itens zerados (0 em estoque) para digitar a quantidade que deseja produzir.'
+                                            'Pré-selecionados ${widget.groupPreset!.autoSelectedQuantities.length} produto(s) dos grupos usando automaticamente a quantidade da posição anterior (ex.: Pos. 3º usa o estoque da Pos. 2º, mesmo que a 2º esteja fora do relatório). '
+                                            'Você pode editar quantidades, desmarcar itens ou marcar qualquer item sem saldo anterior para informar quanto deseja montar.'
                                             '${widget.groupPreset!.excludedLinksCount > 0 ? " (${widget.groupPreset!.excludedLinksCount} item(ns) marcado(s) fora do relatório foram ignorados.)" : ""}',
                                             style: GoogleFonts.inter(
                                               fontSize: 11.5,
@@ -960,6 +1023,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                               final bomCount = bomCountByParent[p.id] ?? 0;
                                               final code = (p.internalCode ?? p.code ?? '').trim();
                                               final grpNames = productGroupNames[p.id] ?? const [];
+                                              final origins = quantityOriginHints[p.id] ?? const [];
 
                                               return Container(
                                                 color: isSel
@@ -1021,7 +1085,16 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                         : AppColors.textMuted,
                                                                   ),
                                                                 ),
-                                                                if (grpNames.isNotEmpty)
+                                                                if (origins.isNotEmpty)
+                                                                  Text(
+                                                                    '• ${origins.join(" | ")}',
+                                                                    style: GoogleFonts.inter(
+                                                                      fontSize: 11,
+                                                                      fontWeight: FontWeight.w700,
+                                                                      color: AppColors.primaryDark,
+                                                                    ),
+                                                                  )
+                                                                else if (grpNames.isNotEmpty)
                                                                   Text(
                                                                     '• Grupo: ${grpNames.join(", ")}',
                                                                     style: GoogleFonts.inter(

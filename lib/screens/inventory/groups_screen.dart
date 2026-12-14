@@ -1159,6 +1159,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
                           final link = row.link;
                           final code = (prod.internalCode ?? prod.code ?? '').trim();
                           final isRowLow = _isItemLowStock(prod, row.effectiveQty);
+                          final truePosition =
+                              resolvedRows.indexWhere((r) => r.link.id == link.id) + 1;
 
                   final infoColumn = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1168,6 +1170,22 @@ class _GroupsScreenState extends State<GroupsScreen> {
                         runSpacing: 4,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: AppColors.background,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(color: AppColors.border),
+                            ),
+                            child: Text(
+                              '${truePosition > 0 ? truePosition : idx + 1}º',
+                              style: GoogleFonts.inter(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ),
                           if (link.stageLabel != null && link.stageLabel!.isNotEmpty)
                             Container(
                               padding:
