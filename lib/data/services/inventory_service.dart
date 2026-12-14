@@ -4557,11 +4557,41 @@ class InventoryService {
     _productGroupItems.removeWhere((l) => l.groupId == groupId);
     _productGroupItems.addAll(reordered);
     _invalidateGroupCaches();
-    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+    // Emite imediatamente (síncrono) antes de gravar em disco para o ReorderableListView
+    // não voltar à ordem antiga no frame em que o item é solto.
     _emitGroupStreams();
+    await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
 
     if (!_isLocalMode && _client != null && ProductModel.uuidRegex.hasMatch(groupId)) {
-      unawaited(_syncGroupItemsToSupabase(groupId, reordered));
+      unawaited(_syncReorderGroupItemsToSupabase(groupId, reordered));
+    }
+  }
+
+  /// Atualiza apenas `sort_order` no Supabase sem apagar/reinserir linhas (evita flash no Realtime).
+  Future<void> _syncReorderGroupItemsToSupabase(
+    String groupId,
+    List<ProductGroupItemModel> reordered,
+  ) async {
+    if (_client == null || _isLocalMode) return;
+    if (!ProductModel.uuidRegex.hasMatch(groupId)) return;
+
+    final allHaveUuids =
+        reordered.isNotEmpty && reordered.every((l) => ProductModel.uuidRegex.hasMatch(l.id));
+    if (!allHaveUuids) {
+      await _syncGroupItemsToSupabase(groupId, reordered);
+      return;
+    }
+
+    try {
+      for (final link in reordered) {
+        await _client!
+            .from(AppConstants.tableProductGroupItems)
+            .update({'sort_order': link.sortOrder})
+            .eq('id', link.id);
+      }
+    } catch (e) {
+      debugPrint('Aviso ao sincronizar reordenação de itens no Supabase: $e');
+      await _syncGroupItemsToSupabase(groupId, reordered);
     }
   }
 

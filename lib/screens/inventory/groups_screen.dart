@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -539,25 +540,34 @@ class _GroupsScreenState extends State<GroupsScreen> {
                                       ),
                                     ),
                                   )
-                                : ListView.separated(
-                                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
-                                    itemCount: filteredGroups.length,
-                                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                                    itemBuilder: (context, index) {
-                                      final group = filteredGroups[index];
-                                      final links = linksByGroup[group.id] ?? const [];
-                                      final isHighlighted = group.id == _highlightedGroupId;
-                                      return _buildGroupCard(
-                                        group: group,
-                                        links: links,
-                                        productById: productById,
-                                        linksByProduct: linksByProduct,
-                                        groupById: groupById,
-                                        catMap: catMap,
-                                        isHighlighted: isHighlighted,
-                                        isMobile: isMobile,
-                                      );
-                                    },
+                                : ScrollConfiguration(
+                                    behavior: ScrollConfiguration.of(context).copyWith(
+                                      dragDevices: const {
+                                        PointerDeviceKind.touch,
+                                        PointerDeviceKind.stylus,
+                                        PointerDeviceKind.trackpad,
+                                      },
+                                    ),
+                                    child: ListView.separated(
+                                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+                                      itemCount: filteredGroups.length,
+                                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                                      itemBuilder: (context, index) {
+                                        final group = filteredGroups[index];
+                                        final links = linksByGroup[group.id] ?? const [];
+                                        final isHighlighted = group.id == _highlightedGroupId;
+                                        return _buildGroupCard(
+                                          group: group,
+                                          links: links,
+                                          productById: productById,
+                                          linksByProduct: linksByProduct,
+                                          groupById: groupById,
+                                          catMap: catMap,
+                                          isHighlighted: isHighlighted,
+                                          isMobile: isMobile,
+                                        );
+                                      },
+                                    ),
                                   ),
                           ),
                         ],
@@ -1006,10 +1016,29 @@ class _GroupsScreenState extends State<GroupsScreen> {
                   ),
                 ),
               ReorderableListView.builder(
+                primary: false,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 buildDefaultDragHandles: false,
                 itemCount: resolvedRows.length,
+                proxyDecorator: (child, index, animation) {
+                  return Material(
+                    elevation: 6,
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    shadowColor: Colors.black26,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: sectorColor.withValues(alpha: 0.6),
+                          width: 1.5,
+                        ),
+                      ),
+                      child: child,
+                    ),
+                  );
+                },
                 onReorderItem: (oldIndex, newIndex) {
                   if (oldIndex == newIndex) return;
                   final orderedIds = resolvedRows.map((r) => r.link.id).toList();
@@ -1162,18 +1191,213 @@ class _GroupsScreenState extends State<GroupsScreen> {
                     ],
                   );
 
-                  final draggableInfo = isMobile
-                      ? ReorderableDelayedDragStartListener(
-                          index: idx,
-                          child: infoColumn,
-                        )
-                      : ReorderableDragStartListener(
-                          index: idx,
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.grab,
-                            child: infoColumn,
+                  final controlsRow = Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${ProductModel.formatQuantity(row.effectiveQty, useThousandSeparator: true)} ${prod.unitSymbol}',
+                        style: GoogleFonts.inter(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w800,
+                          color: row.effectiveQty > 0
+                              ? AppColors.stockNormal
+                              : AppColors.stockZero,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        tooltip: '-1 ${prod.unitSymbol}',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.remove_circle_outline, size: 20),
+                        onPressed: row.effectiveQty > 0
+                            ? () => _quickAdjustFromGroup(
+                                  prod,
+                                  -1,
+                                  catMap,
+                                  lockedCategoryKey: link.categoryKey,
+                                )
+                            : null,
+                      ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          minimumSize: const Size(0, 32),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () => _openAddToCartFromGroup(
+                          prod,
+                          catMap,
+                          lockedCategoryKey: link.categoryKey,
+                        ),
+                        child: Text(
+                          'Pegar...',
+                          style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '+1 ${prod.unitSymbol}',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.add_circle_outline,
+                          size: 20,
+                          color: AppColors.primary,
+                        ),
+                        onPressed: () => _quickAdjustFromGroup(
+                          prod,
+                          1,
+                          catMap,
+                          lockedCategoryKey: link.categoryKey,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Remover do grupo (mantém no estoque)',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.link_off, size: 18, color: AppColors.textMuted),
+                        onPressed: () async {
+                          await InventoryService.instance.removeProductFromGroup(
+                            group.id,
+                            prod.id,
+                            linkId: link.id,
+                            categoryKey: link.categoryKey,
+                          );
+                        },
+                      ),
+                    ],
+                  );
+
+                  final dragHandle = ReorderableDragStartListener(
+                    index: idx,
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.grab,
+                      child: Container(
+                        width: 34,
+                        height: 38,
+                        color: Colors.transparent,
+                        alignment: Alignment.center,
+                        child: const Icon(
+                          Icons.drag_indicator_rounded,
+                          size: 20,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ),
+                  );
+
+                  void moveItemBy(int delta) {
+                    final targetIdx = idx + delta;
+                    if (targetIdx < 0 || targetIdx >= resolvedRows.length) return;
+                    final orderedIds = resolvedRows.map((r) => r.link.id).toList();
+                    final moved = orderedIds.removeAt(idx);
+                    orderedIds.insert(targetIdx, moved);
+                    InventoryService.instance.reorderGroupItems(group.id, orderedIds);
+                  }
+
+                  final Widget? quickOrderButtons = resolvedRows.length > 1
+                      ? Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                borderRadius: BorderRadius.circular(4),
+                                onTap: idx > 0 ? () => moveItemBy(-1) : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(1),
+                                  child: Icon(
+                                    Icons.keyboard_arrow_up_rounded,
+                                    size: 17,
+                                    color: idx > 0
+                                        ? AppColors.textSecondary
+                                        : AppColors.textMuted.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                              ),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(4),
+                                onTap: idx < resolvedRows.length - 1 ? () => moveItemBy(1) : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(1),
+                                  child: Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                    size: 17,
+                                    color: idx < resolvedRows.length - 1
+                                        ? AppColors.textSecondary
+                                        : AppColors.textMuted.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        );
+                        )
+                      : null;
+
+                  // No Windows/Web, toda a área esquerda (alça + informações + espaço vazio)
+                  // aceita clique e arraste imediato com o mouse sem conflito com botões ou Tooltip.
+                  // No Android (touch), a alça arrasta na hora e o corpo arrasta por toque longo.
+                  final Widget rowContent;
+                  if (isMobile) {
+                    rowContent = Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        dragHandle,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ReorderableDelayedDragStartListener(
+                                index: idx,
+                                child: Container(
+                                  width: double.infinity,
+                                  color: Colors.transparent,
+                                  child: infoColumn,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: controlsRow,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    );
+                  } else {
+                    rowContent = Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        ?quickOrderButtons,
+                        Expanded(
+                          child: ReorderableDragStartListener(
+                            index: idx,
+                            child: MouseRegion(
+                              cursor: SystemMouseCursors.grab,
+                              child: Container(
+                                color: Colors.transparent,
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    const Padding(
+                                      padding: EdgeInsets.only(right: 10, left: 2),
+                                      child: Icon(
+                                        Icons.drag_indicator_rounded,
+                                        size: 20,
+                                        color: AppColors.textMuted,
+                                      ),
+                                    ),
+                                    Expanded(child: infoColumn),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        controlsRow,
+                      ],
+                    );
+                  }
 
                   return Container(
                     key: ValueKey('group-item-${link.id}'),
@@ -1183,119 +1407,8 @@ class _GroupsScreenState extends State<GroupsScreen> {
                           ? const Border(top: BorderSide(color: AppColors.border))
                           : null,
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        // Alça explícita de arrastar (funciona por clique direto no desktop/web e toque no Android)
-                        ReorderableDragStartListener(
-                          index: idx,
-                          child: MouseRegion(
-                            cursor: SystemMouseCursors.grab,
-                            child: Tooltip(
-                              message: 'Arrastar para reordenar no grupo',
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 8, top: 4, bottom: 4),
-                                child: Icon(
-                                  Icons.drag_indicator_rounded,
-                                  size: 20,
-                                  color: AppColors.textMuted,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 10,
-                            runSpacing: 8,
-                            children: [
-                              ConstrainedBox(
-                                constraints:
-                                    BoxConstraints(maxWidth: isMobile ? 280 : 540),
-                                child: draggableInfo,
-                              ),
-                              // Saldo efetivo + controles rápidos
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '${ProductModel.formatQuantity(row.effectiveQty, useThousandSeparator: true)} ${prod.unitSymbol}',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: row.effectiveQty > 0
-                                          ? AppColors.stockNormal
-                                          : AppColors.stockZero,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  IconButton(
-                                    tooltip: '-1 ${prod.unitSymbol}',
-                                    visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.remove_circle_outline, size: 20),
-                                    onPressed: row.effectiveQty > 0
-                                        ? () => _quickAdjustFromGroup(
-                                              prod,
-                                              -1,
-                                              catMap,
-                                              lockedCategoryKey: link.categoryKey,
-                                            )
-                                        : null,
-                                  ),
-                                  OutlinedButton(
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 4),
-                                      minimumSize: const Size(0, 32),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    onPressed: () => _openAddToCartFromGroup(
-                                      prod,
-                                      catMap,
-                                      lockedCategoryKey: link.categoryKey,
-                                    ),
-                                    child: Text(
-                                      'Pegar...',
-                                      style: GoogleFonts.inter(
-                                          fontSize: 11.5, fontWeight: FontWeight.w700),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '+1 ${prod.unitSymbol}',
-                                    visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.add_circle_outline,
-                                        size: 20, color: AppColors.primary),
-                                    onPressed: () => _quickAdjustFromGroup(
-                                      prod,
-                                      1,
-                                      catMap,
-                                      lockedCategoryKey: link.categoryKey,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Remover do grupo (mantém no estoque)',
-                                    visualDensity: VisualDensity.compact,
-                                    icon: const Icon(Icons.link_off,
-                                        size: 18, color: AppColors.textMuted),
-                                    onPressed: () async {
-                                      await InventoryService.instance.removeProductFromGroup(
-                                        group.id,
-                                        prod.id,
-                                        linkId: link.id,
-                                        categoryKey: link.categoryKey,
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: rowContent,
                   );
                 },
               ),

@@ -1,7 +1,10 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:luxpryme_stock/core/widgets/horizontal_wheel_scroll.dart';
 import 'package:luxpryme_stock/data/models/product_model.dart';
+import 'package:luxpryme_stock/screens/inventory/groups_screen.dart';
 import 'package:luxpryme_stock/data/models/category_model.dart';
 import 'package:luxpryme_stock/data/models/master_category_model.dart';
 import 'package:luxpryme_stock/data/models/operator_pin_model.dart';
@@ -2221,12 +2224,13 @@ void main() {
       final service = InventoryService.instance;
       service.setMode(localMode: true);
 
+      final suffix = DateTime.now().microsecondsSinceEpoch;
       final catRev = await service.createCategory(
-        name: 'Cat Rev Grupo',
+        name: 'Cat Rev Grupo $suffix',
         masterCategories: ['eletronica'],
       );
       final catPth = await service.createCategory(
-        name: 'Cat PTH Grupo',
+        name: 'Cat PTH Grupo $suffix',
         masterCategories: ['eletronica'],
       );
       final localKey = ProductModel.localSplitKey('Lote Especial');
@@ -2311,7 +2315,7 @@ void main() {
       expect(repA.totalQuantity, equals(500));
       expect(repA.isBelowMin, isTrue); // 500 < 600
       expect(repA.items.single.effectiveQuantity, equals(500));
-      expect(repA.items.single.categoryLabel, equals('Cat Rev Grupo'));
+      expect(repA.items.single.categoryLabel, equals(catRev.name));
       expect(repA.items.single.sharedGroupNames, isEmpty);
 
       expect(repB.totalQuantity, equals(300));
@@ -2440,5 +2444,127 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.offset, equals(0.0));
     });
+
+    testWidgets(
+      'Windows desktop: arrastar com mouse (alça, texto e espaço livre) reordena itens dentro do grupo',
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+      (tester) async {
+        GoogleFonts.config.allowRuntimeFetching = false;
+        final service = InventoryService.instance;
+        service.setMode(localMode: true);
+
+        const p1 = ProductModel(
+          id: 'win-drag-p1',
+          name: 'ITEM ALFA WIN',
+          internalCode: 'W-1',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 10,
+        );
+        const p2 = ProductModel(
+          id: 'win-drag-p2',
+          name: 'ITEM BETA WIN',
+          internalCode: 'W-2',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 20,
+        );
+        const p3 = ProductModel(
+          id: 'win-drag-p3',
+          name: 'ITEM GAMA WIN',
+          internalCode: 'W-3',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 30,
+        );
+
+        late ProductGroupModel grp;
+        await tester.runAsync(() async {
+          await service.createProduct(p1);
+          await service.createProduct(p2);
+          await service.createProduct(p3);
+          grp = await service.createProductGroup(
+            name: 'A00 Grupo Arraste Windows',
+            masterCategory: 'eletronica',
+            initialEntries: [
+              GroupItemInput(productId: p1.id, stageLabel: 'E1'),
+              GroupItemInput(productId: p2.id, stageLabel: 'E2'),
+              GroupItemInput(productId: p3.id, stageLabel: 'E3'),
+            ],
+          );
+        });
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            scrollBehavior: const MaterialScrollBehavior().copyWith(
+              dragDevices: {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.mouse,
+                PointerDeviceKind.trackpad,
+                PointerDeviceKind.stylus,
+              },
+            ),
+            home: const GroupsScreen(),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        // Grupo começa colapsado
+        expect(find.text('ITEM ALFA WIN'), findsNothing);
+
+        // Expande o grupo
+        await tester.tap(find.text('A00 Grupo Arraste Windows'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.text('ITEM ALFA WIN'), findsOneWidget);
+
+        Future<void> smoothMouseDrag(Offset start, Offset end) async {
+          final g = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+          await tester.pump(const Duration(milliseconds: 20));
+          const steps = 15;
+          for (int i = 1; i <= steps; i++) {
+            final t = i / steps;
+            await g.moveTo(Offset.lerp(start, end, t)!);
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await g.up();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.pump();
+        }
+
+        // 1. Arrasta pela alça
+        final handles = find.byIcon(Icons.drag_indicator_rounded);
+        await smoothMouseDrag(
+          tester.getCenter(handles.at(1)),
+          tester.getCenter(handles.at(3)) + const Offset(0, 20),
+        );
+        expect(
+          service.getItemsForGroup(grp.id).map((l) => l.productId).toList(),
+          equals([p2.id, p3.id, p1.id]),
+        );
+
+        // 2. Arrasta pelo espaço livre no meio da linha
+        final tBeta = tester.getCenter(find.text('ITEM BETA WIN'));
+        final tAlfa = tester.getCenter(find.text('ITEM ALFA WIN'));
+        await smoothMouseDrag(
+          tBeta + const Offset(220, 0),
+          Offset(tBeta.dx + 220, tAlfa.dy + 20),
+        );
+        expect(
+          service.getItemsForGroup(grp.id).map((l) => l.productId).toList(),
+          equals([p3.id, p1.id, p2.id]),
+        );
+
+        await tester.runAsync(() async {
+          await service.deleteProductGroup(grp.id);
+        });
+      },
+    );
   });
 }
