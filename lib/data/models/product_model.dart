@@ -465,13 +465,30 @@ class ProductModel {
     final normLoc = normalizeSearchText(location ?? '');
     final normCatNames = (categoryNames ?? []).map(normalizeSearchText).toList();
 
-    // 1. Coincidência Exata em Código (Código Interno, P/N, Código Geral ou Código de Barras)
-    if (normIntCode == cleanQuery || normMfgCode == cleanQuery || normCode == cleanQuery || normBarcode == cleanQuery) {
-      score += 200000;
-    } else if (normIntCode.startsWith(cleanQuery) || normMfgCode.startsWith(cleanQuery) || normCode.startsWith(cleanQuery)) {
-      score += 90000;
-    } else if (normIntCode.contains(cleanQuery) || normMfgCode.contains(cleanQuery)) {
-      score += 50000;
+    // 1. Coincidência em Código (Código Interno, P/N, Código Geral ou Código de Barras)
+    // Prioridade máxima para código exato (incluindo equivalência numérica ex.: "629" == "0629")
+    final queryInt = int.tryParse(cleanQuery);
+    final exactNumericCodeMatch = queryInt != null &&
+        ((normIntCode.isNotEmpty && int.tryParse(normIntCode) == queryInt) ||
+            (normCode.isNotEmpty && int.tryParse(normCode) == queryInt));
+
+    if (normIntCode == cleanQuery ||
+        normMfgCode == cleanQuery ||
+        normCode == cleanQuery ||
+        normBarcode == cleanQuery) {
+      score += 350000;
+    } else if (exactNumericCodeMatch) {
+      score += 340000;
+    } else if (normIntCode.startsWith(cleanQuery) ||
+        normMfgCode.startsWith(cleanQuery) ||
+        normCode.startsWith(cleanQuery) ||
+        normBarcode.startsWith(cleanQuery)) {
+      score += 180000;
+    } else if (normIntCode.contains(cleanQuery) ||
+        normMfgCode.contains(cleanQuery) ||
+        normCode.contains(cleanQuery) ||
+        normBarcode.contains(cleanQuery)) {
+      score += 95000;
     }
 
     // 2. Coincidência no Nome do Produto

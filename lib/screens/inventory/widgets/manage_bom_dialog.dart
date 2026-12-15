@@ -173,22 +173,30 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
         .toList();
     final productById = {for (final p in allActive) p.id: p};
 
-    final filtered = allActive.where((p) {
-      if (_qtyControllers.containsKey(p.id)) {
-        if (_searchQuery.trim().isEmpty) return true;
-        return p.matchesSearch(_searchQuery);
-      }
-      if (_searchQuery.trim().isEmpty) return true;
-      return p.matchesSearch(_searchQuery);
-    }).toList();
-
-    // Selecionados sempre no topo para facilitar ajuste de quantidades e substitutos
-    filtered.sort((a, b) {
-      final aSel = _qtyControllers.containsKey(a.id);
-      final bSel = _qtyControllers.containsKey(b.id);
-      if (aSel != bSel) return aSel ? -1 : 1;
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    });
+    final trimmedQuery = _searchQuery.trim();
+    final List<ProductModel> filtered;
+    if (trimmedQuery.isNotEmpty) {
+      // Ao pesquisar, ordena por relevância (código interno/P/N exato sempre no topo!)
+      filtered = ProductModel.filterAndSortByRelevance(
+        allActive,
+        trimmedQuery,
+        tieBreaker: (a, b) {
+          final aSel = _qtyControllers.containsKey(a.id);
+          final bSel = _qtyControllers.containsKey(b.id);
+          if (aSel != bSel) return aSel ? -1 : 1;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        },
+      );
+    } else {
+      // Sem busca: selecionados sempre no topo para facilitar ajuste de quantidades e substitutos
+      filtered = List<ProductModel>.from(allActive)
+        ..sort((a, b) {
+          final aSel = _qtyControllers.containsKey(a.id);
+          final bSel = _qtyControllers.containsKey(b.id);
+          if (aSel != bSel) return aSel ? -1 : 1;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+    }
 
     final visibleList = _searchQuery.trim().isEmpty && filtered.length > 120
         ? filtered.take(120).toList()
@@ -633,20 +641,34 @@ class _PickBomSubstitutesDialogState extends State<_PickBomSubstitutesDialog> {
             p.id != widget.primaryComponent.id)
         .toList();
 
-    final filtered = allActive.where((p) {
-      if (_searchQuery.trim().isEmpty) return true;
-      return p.matchesSearch(_searchQuery);
-    }).toList();
-
-    filtered.sort((a, b) {
-      final aIdx = _selectedIds.indexOf(a.id);
-      final bIdx = _selectedIds.indexOf(b.id);
-      final aSel = aIdx != -1;
-      final bSel = bIdx != -1;
-      if (aSel != bSel) return aSel ? -1 : 1;
-      if (aSel && bSel) return aIdx.compareTo(bIdx);
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    });
+    final trimmedQuery = _searchQuery.trim();
+    final List<ProductModel> filtered;
+    if (trimmedQuery.isNotEmpty) {
+      filtered = ProductModel.filterAndSortByRelevance(
+        allActive,
+        trimmedQuery,
+        tieBreaker: (a, b) {
+          final aIdx = _selectedIds.indexOf(a.id);
+          final bIdx = _selectedIds.indexOf(b.id);
+          final aSel = aIdx != -1;
+          final bSel = bIdx != -1;
+          if (aSel != bSel) return aSel ? -1 : 1;
+          if (aSel && bSel) return aIdx.compareTo(bIdx);
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        },
+      );
+    } else {
+      filtered = List<ProductModel>.from(allActive)
+        ..sort((a, b) {
+          final aIdx = _selectedIds.indexOf(a.id);
+          final bIdx = _selectedIds.indexOf(b.id);
+          final aSel = aIdx != -1;
+          final bSel = bIdx != -1;
+          if (aSel != bSel) return aSel ? -1 : 1;
+          if (aSel && bSel) return aIdx.compareTo(bIdx);
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+    }
 
     final visible = _searchQuery.trim().isEmpty && filtered.length > 150
         ? filtered.take(150).toList()

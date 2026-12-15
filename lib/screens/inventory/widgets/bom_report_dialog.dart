@@ -1210,33 +1210,41 @@ class _BomReportDialogState extends State<BomReportDialog>
             final quantityOriginHints =
                 widget.groupPreset?.quantityOriginHints ?? const <String, List<String>>{};
 
-            // Lista de seleção filtrada
-            final selectableList = activeProducts.where((p) {
+            // Lista de seleção filtrada (com ordenação por relevância quando há busca)
+            final trimmedSearch = _searchQuery.trim();
+            final preFiltered = activeProducts.where((p) {
               final isSel = _selectedQtyControllers.containsKey(p.id);
               final isInGroup = groupCandidateIds.contains(p.id);
-              if (isSel) {
-                if (_searchQuery.trim().isEmpty) return true;
-                return p.matchesSearch(_searchQuery);
-              }
-              if (_onlyFromGroups && !isInGroup) {
-                return false;
-              }
-              if (_onlyWithBom && (bomCountByParent[p.id] ?? 0) == 0) {
-                return false;
-              }
-              if (_searchQuery.trim().isEmpty) return true;
-              return p.matchesSearch(_searchQuery);
+              if (isSel) return true;
+              if (_onlyFromGroups && !isInGroup) return false;
+              if (_onlyWithBom && (bomCountByParent[p.id] ?? 0) == 0) return false;
+              return true;
             }).toList();
 
-            selectableList.sort((a, b) {
-              final aSel = _selectedQtyControllers.containsKey(a.id);
-              final bSel = _selectedQtyControllers.containsKey(b.id);
-              if (aSel != bSel) return aSel ? -1 : 1;
-              final aGrp = groupCandidateIds.contains(a.id);
-              final bGrp = groupCandidateIds.contains(b.id);
-              if (aGrp != bGrp) return aGrp ? -1 : 1;
-              return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-            });
+            final List<ProductModel> selectableList;
+            if (trimmedSearch.isNotEmpty) {
+              selectableList = ProductModel.filterAndSortByRelevance(
+                preFiltered,
+                trimmedSearch,
+                tieBreaker: (a, b) {
+                  final aSel = _selectedQtyControllers.containsKey(a.id);
+                  final bSel = _selectedQtyControllers.containsKey(b.id);
+                  if (aSel != bSel) return aSel ? -1 : 1;
+                  return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+                },
+              );
+            } else {
+              selectableList = preFiltered
+                ..sort((a, b) {
+                  final aSel = _selectedQtyControllers.containsKey(a.id);
+                  final bSel = _selectedQtyControllers.containsKey(b.id);
+                  if (aSel != bSel) return aSel ? -1 : 1;
+                  final aGrp = groupCandidateIds.contains(a.id);
+                  final bGrp = groupCandidateIds.contains(b.id);
+                  if (aGrp != bGrp) return aGrp ? -1 : 1;
+                  return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+                });
+            }
 
             final visibleSelectable = _searchQuery.trim().isEmpty && selectableList.length > 150
                 ? selectableList.take(150).toList()

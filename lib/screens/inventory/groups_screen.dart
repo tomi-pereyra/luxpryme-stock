@@ -2033,28 +2033,40 @@ class _ManageGroupItemsDialogState extends State<_ManageGroupItemsDialog> {
       for (final c in InventoryService.instance.currentCategories) c.id: c.name,
     };
 
-    final filtered = allActive.where((p) {
-      if (_isProductSelectedAny(p.id)) {
-        if (_searchQuery.trim().isEmpty) return true;
-        return p.matchesSearch(_searchQuery);
-      }
+    final trimmedQuery = _searchQuery.trim();
+    final preFiltered = allActive.where((p) {
+      if (_isProductSelectedAny(p.id)) return true;
       if (_onlyGroupSector &&
           widget.group.masterCategory != 'todas' &&
           !p.masterCategories.any(
               (m) => m.toLowerCase() == widget.group.masterCategory.toLowerCase())) {
         return false;
       }
-      if (_searchQuery.trim().isEmpty) return true;
-      return p.matchesSearch(_searchQuery);
+      return true;
     }).toList();
 
-    // Selecionados primeiro para facilitar revisão e rótulo do estado
-    filtered.sort((a, b) {
-      final aSel = _isProductSelectedAny(a.id);
-      final bSel = _isProductSelectedAny(b.id);
-      if (aSel != bSel) return aSel ? -1 : 1;
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    });
+    final List<ProductModel> filtered;
+    if (trimmedQuery.isNotEmpty) {
+      filtered = ProductModel.filterAndSortByRelevance(
+        preFiltered,
+        trimmedQuery,
+        tieBreaker: (a, b) {
+          final aSel = _isProductSelectedAny(a.id);
+          final bSel = _isProductSelectedAny(b.id);
+          if (aSel != bSel) return aSel ? -1 : 1;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        },
+      );
+    } else {
+      // Sem busca: selecionados primeiro para facilitar revisão e rótulo do estado
+      filtered = preFiltered
+        ..sort((a, b) {
+          final aSel = _isProductSelectedAny(a.id);
+          final bSel = _isProductSelectedAny(b.id);
+          if (aSel != bSel) return aSel ? -1 : 1;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        });
+    }
 
     final visibleList = _searchQuery.trim().isEmpty && filtered.length > 150
         ? filtered.take(150).toList()

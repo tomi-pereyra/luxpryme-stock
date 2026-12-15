@@ -3041,5 +3041,48 @@ void main() {
       expect(withLoc.headers, equals(['Insumo', 'Localização', 'Necessário']));
       expect(withLoc.rows.single[1], equals('Gaveta SMD-04'));
     });
+
+    test('Pesquisa por código interno prioriza correspondência exata no topo (inclusive acima de nomes alfabéticos)', () {
+      const products = [
+        ProductModel(
+          id: 'p-name-match',
+          name: 'ALUMINIO PERFIL 629 MM',
+          internalCode: '9999',
+          masterCategories: ['producao'],
+          categoryIds: [],
+          quantity: 10,
+        ),
+        ProductModel(
+          id: 'p-prefix-code',
+          name: 'CAPACITOR 100NF',
+          internalCode: '6290',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 50,
+        ),
+        ProductModel(
+          id: 'p-exact-code',
+          name: 'RESISTOR SMD 1206 - 0R 5%',
+          internalCode: '629',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 1000,
+        ),
+        ProductModel(
+          id: 'p-zero-padded',
+          name: 'TRANSISTOR SMD',
+          internalCode: '0629',
+          masterCategories: ['eletronica'],
+          categoryIds: [],
+          quantity: 20,
+        ),
+      ];
+
+      final ranked = ProductModel.filterAndSortByRelevance(products, '629');
+      expect(ranked.first.id, equals('p-exact-code'));
+      expect(ranked[1].id, equals('p-zero-padded'));
+      expect(ranked[2].id, equals('p-prefix-code'));
+      expect(ranked[3].id, equals('p-name-match'));
+    });
   });
 }
