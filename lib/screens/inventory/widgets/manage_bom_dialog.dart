@@ -7,8 +7,9 @@ import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 
 /// Diálogo para gerenciar os insumos (Lista de Materiais / BOM informativo) de um produto.
-/// Permite escolher quaisquer outros itens do estoque e definir quanto de cada insumo é usado
-/// para fabricar 1 unidade deste item — apenas informativo, sem movimentar estoque.
+/// Permite escolher quaisquer outros itens do estoque, definir quanto de cada insumo é usado
+/// para fabricar 1 unidade deste item e configurar insumos substitutos específicos para
+/// este produto — apenas informativo, sem movimentar estoque.
 class ManageBomDialog extends StatefulWidget {
   final ProductModel product;
 
@@ -41,6 +42,7 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
   final List<String> _selectedOrder = [];
   final Map<String, TextEditingController> _qtyControllers = {};
   final Map<String, TextEditingController> _notesControllers = {};
+  final Map<String, List<String>> _substitutesByComponent = {};
 
   @override
   void initState() {
@@ -54,6 +56,8 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
       _notesControllers[item.componentProductId] = TextEditingController(
         text: item.notes ?? '',
       );
+      _substitutesByComponent[item.componentProductId] =
+          List<String>.from(item.substituteProductIds);
     }
   }
 
@@ -75,12 +79,37 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
       if (_qtyControllers.containsKey(component.id)) {
         _qtyControllers.remove(component.id)?.dispose();
         _notesControllers.remove(component.id)?.dispose();
+        _substitutesByComponent.remove(component.id);
         _selectedOrder.remove(component.id);
       } else {
         _selectedOrder.add(component.id);
         _qtyControllers[component.id] = TextEditingController(text: '1');
         _notesControllers[component.id] = TextEditingController();
+        _substitutesByComponent[component.id] = [];
       }
+    });
+  }
+
+  Future<void> _pickSubstitutesForComponent(ProductModel component) async {
+    final currentSubs = _substitutesByComponent[component.id] ?? const <String>[];
+    final picked = await showDialog<List<String>>(
+      context: context,
+      builder: (_) => _PickBomSubstitutesDialog(
+        parentProduct: widget.product,
+        primaryComponent: component,
+        initialSubstituteIds: currentSubs,
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _substitutesByComponent[component.id] = picked;
+      });
+    }
+  }
+
+  void _removeSubstitute(String componentId, String substituteId) {
+    setState(() {
+      _substitutesByComponent[componentId]?.remove(substituteId);
     });
   }
 
@@ -111,7 +140,11 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
     });
 
     try {
-      await InventoryService.instance.setProductBomItems(widget.product.id, entries);
+      await InventoryService.instance.setProductBomItems(
+        widget.product.id,
+        entries,
+        substitutesByComponentId: _substitutesByComponent,
+      );
       if (mounted) {
         Navigator.of(context).pop(true);
         AppSnackBar.show(
@@ -138,6 +171,7 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
     final allActive = InventoryService.instance.activeProducts
         .where((p) => p.id != widget.product.id)
         .toList();
+    final productById = {for (final p in allActive) p.id: p};
 
     final filtered = allActive.where((p) {
       if (_qtyControllers.containsKey(p.id)) {
@@ -148,7 +182,7 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
       return p.matchesSearch(_searchQuery);
     }).toList();
 
-    // Selecionados sempre no topo para facilitar ajuste de quantidades
+    // Selecionados sempre no topo para facilitar ajuste de quantidades e substitutos
     filtered.sort((a, b) {
       final aSel = _qtyControllers.containsKey(a.id);
       final bSel = _qtyControllers.containsKey(b.id);
@@ -164,7 +198,7 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 740),
+        constraints: const BoxConstraints(maxWidth: 740, maxHeight: 760),
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(
@@ -223,7 +257,7 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Modo informativo: defina quanto de cada insumo é usado para fabricar 1 ${widget.product.unitSymbol} deste item. Nenhuma movimentação de estoque é feita automaticamente.',
+                        'Modo informativo: defina quanto de cada insumo é usado para fabricar 1 ${widget.product.unitSymbol} deste item e, se desejar, adicione insumos substitutos válidos especificamente para este produto.',
                         style: GoogleFonts.inter(fontSize: 11.5, color: const Color(0xFF1E40AF)),
                       ),
                     ),
@@ -288,6 +322,7 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
                             final comp = visibleList[idx];
                             final isSelected = _qtyControllers.containsKey(comp.id);
                             final code = (comp.internalCode ?? comp.code ?? '').trim();
+                            final subIds = _substitutesByComponent[comp.id] ?? const <String>[];
 
                             return Container(
                               color: isSelected
@@ -344,7 +379,7 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
                                       ),
                                     ],
                                   ),
-                                  if (isSelected)
+                                  if (isSelected) ...[
                                     Padding(
                                       padding: const EdgeInsets.only(left: 44, top: 6, right: 8),
                                       child: Row(
@@ -388,6 +423,117 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
                                         ],
                                       ),
                                     ),
+                                    // Substitutos específicos deste insumo neste produto
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 44, top: 6, right: 8),
+                                      child: Wrap(
+                                        spacing: 6,
+                                        runSpacing: 5,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                          InkWell(
+                                            borderRadius: BorderRadius.circular(6),
+                                            onTap: () => _pickSubstitutesForComponent(comp),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: subIds.isNotEmpty
+                                                    ? const Color(0xFFEDE9FE)
+                                                    : Colors.white,
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color: subIds.isNotEmpty
+                                                      ? const Color(0xFFC4B5FD)
+                                                      : AppColors.border,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(
+                                                    Icons.swap_horiz_rounded,
+                                                    size: 13.5,
+                                                    color: subIds.isNotEmpty
+                                                        ? const Color(0xFF6D28D9)
+                                                        : AppColors.textSecondary,
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Text(
+                                                    subIds.isNotEmpty
+                                                        ? 'Substitutos (${subIds.length})'
+                                                        : '+ Substituto neste produto',
+                                                    style: GoogleFonts.inter(
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: subIds.isNotEmpty
+                                                          ? const Color(0xFF6D28D9)
+                                                          : AppColors.textSecondary,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          ...subIds.map((subId) {
+                                            final subProd = productById[subId] ??
+                                                InventoryService.instance.getProductById(subId);
+                                            if (subProd == null) {
+                                              return const SizedBox.shrink();
+                                            }
+                                            return Container(
+                                              padding: const EdgeInsets.only(
+                                                left: 7,
+                                                right: 4,
+                                                top: 2.5,
+                                                bottom: 2.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF5F3FF),
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color: const Color(0xFFDDD6FE),
+                                                ),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  ConstrainedBox(
+                                                    constraints: const BoxConstraints(maxWidth: 260),
+                                                    child: Text(
+                                                      '${subProd.name} (${ProductModel.formatQuantity(subProd.quantity, useThousandSeparator: true)} ${subProd.unitSymbol})',
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: GoogleFonts.inter(
+                                                        fontSize: 10.8,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: const Color(0xFF5B21B6),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 3),
+                                                  InkWell(
+                                                    borderRadius: BorderRadius.circular(10),
+                                                    onTap: () => _removeSubstitute(comp.id, subId),
+                                                    child: const Padding(
+                                                      padding: EdgeInsets.all(2),
+                                                      child: Icon(
+                                                        Icons.close,
+                                                        size: 13,
+                                                        color: Color(0xFF6D28D9),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             );
@@ -424,6 +570,279 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
                           )
                         : const Icon(Icons.check, size: 18),
                     label: Text('Salvar Insumos (${_selectedOrder.length})'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Modal para selecionar um ou mais insumos substitutos de [primaryComponent]
+/// válidos especificamente dentro do produto [parentProduct].
+class _PickBomSubstitutesDialog extends StatefulWidget {
+  final ProductModel parentProduct;
+  final ProductModel primaryComponent;
+  final List<String> initialSubstituteIds;
+
+  const _PickBomSubstitutesDialog({
+    required this.parentProduct,
+    required this.primaryComponent,
+    required this.initialSubstituteIds,
+  });
+
+  @override
+  State<_PickBomSubstitutesDialog> createState() => _PickBomSubstitutesDialogState();
+}
+
+class _PickBomSubstitutesDialogState extends State<_PickBomSubstitutesDialog> {
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  late final List<String> _selectedIds;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedIds = List<String>.from(widget.initialSubstituteIds);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _toggle(String id) {
+    setState(() {
+      if (_selectedIds.contains(id)) {
+        _selectedIds.remove(id);
+      } else {
+        _selectedIds.add(id);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final allActive = InventoryService.instance.activeProducts
+        .where((p) =>
+            p.id != widget.parentProduct.id &&
+            p.id != widget.primaryComponent.id)
+        .toList();
+
+    final filtered = allActive.where((p) {
+      if (_searchQuery.trim().isEmpty) return true;
+      return p.matchesSearch(_searchQuery);
+    }).toList();
+
+    filtered.sort((a, b) {
+      final aIdx = _selectedIds.indexOf(a.id);
+      final bIdx = _selectedIds.indexOf(b.id);
+      final aSel = aIdx != -1;
+      final bSel = bIdx != -1;
+      if (aSel != bSel) return aSel ? -1 : 1;
+      if (aSel && bSel) return aIdx.compareTo(bIdx);
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+
+    final visible = _searchQuery.trim().isEmpty && filtered.length > 150
+        ? filtered.take(150).toList()
+        : filtered;
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEDE9FE),
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: const Icon(
+                      Icons.swap_horiz_rounded,
+                      color: Color(0xFF6D28D9),
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Substitutos de: ${widget.primaryComponent.name}',
+                          style: GoogleFonts.inter(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          'Específico para o produto: ${widget.parentProduct.name}',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF6D28D9),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF5F3FF),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFDDD6FE)),
+                ),
+                child: Text(
+                  'Os substitutos marcados aqui só serão usados no Relatório de Necessidade para cobrir a demanda deste produto. Em outros produtos onde não forem marcados, não serão usados como substitutos.',
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    color: const Color(0xFF5B21B6),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _searchController,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'Pesquisar insumo substituto por nome ou código...',
+                  prefixIcon: const Icon(Icons.search, size: 19),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: visible.isEmpty
+                      ? Center(
+                          child: Text(
+                            'Nenhum item encontrado.',
+                            style: GoogleFonts.inter(color: AppColors.textMuted),
+                          ),
+                        )
+                      : ListView.separated(
+                          itemCount: visible.length,
+                          separatorBuilder: (_, _) =>
+                              const Divider(height: 1, color: AppColors.border),
+                          itemBuilder: (context, idx) {
+                            final p = visible[idx];
+                            final isSel = _selectedIds.contains(p.id);
+                            final code = (p.internalCode ?? p.code ?? '').trim();
+
+                            return Container(
+                              color: isSel ? const Color(0xFFF5F3FF) : Colors.white,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              child: Row(
+                                children: [
+                                  Checkbox(
+                                    activeColor: const Color(0xFF7C3AED),
+                                    value: isSel,
+                                    onChanged: (_) => _toggle(p.id),
+                                  ),
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () => _toggle(p.id),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            p.name,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Wrap(
+                                            spacing: 8,
+                                            children: [
+                                              if (code.isNotEmpty)
+                                                Text(
+                                                  'Cód: $code',
+                                                  style: GoogleFonts.robotoMono(
+                                                    fontSize: 11,
+                                                    color: AppColors.primaryDark,
+                                                  ),
+                                                ),
+                                              Text(
+                                                'Estoque: ${ProductModel.formatQuantity(p.quantity, useThousandSeparator: true)} ${p.unitSymbol}',
+                                                style: GoogleFonts.inter(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: p.quantity > 0
+                                                      ? AppColors.stockNormal
+                                                      : AppColors.stockZero,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ),
+              if (_searchQuery.trim().isEmpty && filtered.length > 150)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Exibindo 150 de ${filtered.length} itens — use a busca acima para localizar qualquer componente.',
+                    style: GoogleFonts.inter(fontSize: 11, color: AppColors.textMuted),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancelar'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton.icon(
+                    onPressed: () => Navigator.of(context).pop(List<String>.from(_selectedIds)),
+                    icon: const Icon(Icons.check, size: 18),
+                    label: Text('Aplicar (${_selectedIds.length} substituto(s))'),
                   ),
                 ],
               ),

@@ -4985,11 +4985,13 @@ class InventoryService {
         .subscribe();
   }
 
-  /// Define a lista completa de insumos (opcional/informativa) de um produto.
+  /// Define a lista completa de insumos (opcional/informativa) de um produto,
+  /// incluindo os insumos substitutos autorizados especificamente para este produto.
   Future<void> setProductBomItems(
     String parentProductId,
-    List<({String componentProductId, double quantityPerUnit, String? notes})> entries,
-  ) async {
+    List<({String componentProductId, double quantityPerUnit, String? notes})> entries, {
+    Map<String, List<String>>? substitutesByComponentId,
+  }) async {
     final now = DateTime.now();
     _bomItems.removeWhere((b) => b.parentProductId == parentProductId);
 
@@ -5002,15 +5004,20 @@ class InventoryService {
       final cleanQty = (entry.quantityPerUnit * 1000).roundToDouble() / 1000;
       if (cleanQty <= 0) continue;
 
+      final cleanSubs = ProductBomItemModel.sanitizeSubstituteIds(
+        substitutesByComponentId?[entry.componentProductId] ?? const [],
+        parentProductId: parentProductId,
+        componentProductId: entry.componentProductId,
+      );
+
       newRows.add(ProductBomItemModel(
         id: 'bom-${now.microsecondsSinceEpoch}-$i',
         parentProductId: parentProductId,
         componentProductId: entry.componentProductId,
         quantityPerUnit: cleanQty,
-        notes: (entry.notes != null && entry.notes!.trim().isNotEmpty)
-            ? entry.notes!.trim()
-            : null,
+        notes: ProductBomItemModel.stripMetadataTags(entry.notes),
         sortOrder: i,
+        substituteProductIds: cleanSubs,
         createdAt: now,
       ));
     }
@@ -5040,19 +5047,56 @@ class InventoryService {
           .delete()
           .eq('parent_product_id', parentProductId);
 
-      final validRows = rows
+      final validEntries = rows
           .where((r) => ProductModel.uuidRegex.hasMatch(r.componentProductId))
-          .map((r) => {
-                'parent_product_id': parentProductId,
-                'component_product_id': r.componentProductId,
-                'quantity_per_unit': r.quantityPerUnit,
-                if (r.notes != null && r.notes!.isNotEmpty) 'notes': r.notes,
-                'sort_order': r.sortOrder,
-              })
           .toList();
 
-      if (validRows.isNotEmpty) {
-        await _client!.from(AppConstants.tableProductBomItems).insert(validRows);
+      if (validEntries.isEmpty) return;
+
+      final rowsWithColumn = validEntries.map((r) {
+        final validSubs = r.substituteProductIds
+            .where((id) => ProductModel.uuidRegex.hasMatch(id))
+            .toList();
+        return {
+          'parent_product_id': parentProductId,
+          'component_product_id': r.componentProductId,
+          'quantity_per_unit': r.quantityPerUnit,
+          if (r.notes != null && r.notes!.isNotEmpty) 'notes': r.notes,
+          'sort_order': r.sortOrder,
+          'substitute_product_ids': validSubs,
+        };
+      }).toList();
+
+      try {
+        await _client!.from(AppConstants.tableProductBomItems).insert(rowsWithColumn);
+      } catch (insertErr) {
+        // Fallback automático caso a coluna `substitute_product_ids` ainda não exista
+        // no banco do Supabase: preserva os substitutos via metadado em `notes` (zero SQL obrigatório).
+        final errText = insertErr.toString().toLowerCase();
+        if (errText.contains('substitute_product_ids') ||
+            errText.contains('pgrst204') ||
+            errText.contains('42703') ||
+            errText.contains('column')) {
+          final fallbackRows = validEntries.map((r) {
+            final validSubs = r.substituteProductIds
+                .where((id) => ProductModel.uuidRegex.hasMatch(id))
+                .toList();
+            final encodedNotes = ProductBomItemModel.encodeNotesWithSubstitutes(
+              r.notes,
+              validSubs,
+            );
+            return {
+              'parent_product_id': parentProductId,
+              'component_product_id': r.componentProductId,
+              'quantity_per_unit': r.quantityPerUnit,
+              if (encodedNotes != null && encodedNotes.isNotEmpty) 'notes': encodedNotes,
+              'sort_order': r.sortOrder,
+            };
+          }).toList();
+          await _client!.from(AppConstants.tableProductBomItems).insert(fallbackRows);
+        } else {
+          rethrow;
+        }
       }
     } catch (e) {
       debugPrint('Aviso ao sincronizar insumos (BOM) no Supabase: $e');

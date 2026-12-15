@@ -226,10 +226,12 @@ Dentro de um grupo, a **ordem dos itens importa** (o item de cima é o primeiro 
 
 O módulo de **Insumos (BOM — Bill of Materials)** é totalmente opcional e informativo (não dá baixa automática no estoque), ideal para planejar compras e separação de componentes antes da montagem.
 
-### 9.1. Cadastrar Insumos em um Produto
-1. Abra **Editar item** (ou **Gerenciar Insumos** no menu `⋮` do card do produto).
+### 9.1. Cadastrar Insumos e Substitutos Específicos em um Produto
+1. Abra **Editar item** (ou **Insumos / Lista de Materiais** no menu `⋮` do card do produto).
 2. Pesquise os outros itens do estoque que servem como **insumos** para fabricar aquele produto.
-3. Informe a **quantidade necessária de cada insumo por 1 unidade produzida** e salve.
+3. Informe a **quantidade necessária de cada insumo por 1 unidade produzida**.
+4. **Insumos Substitutos Específicos deste Produto (Opcional):** Logo abaixo de cada insumo selecionado, clique em **`+ Substituto neste produto`** para vincular um ou mais itens que podem substituir aquele insumo **especificamente naquele produto** (um insumo que funciona como substituto na *Placa A* não será utilizado na *Placa B* se não for marcado dentro da *Placa B*).
+5. Clique em **Salvar Insumos**.
 
 ### 9.2. Gerar Relatório de Necessidade (Modo Geral vs Modo Grupos)
 1. **Pelo Inventário Geral:** Abra **Relatório de Necessidade** no menu superior/flutuante, selecione os produtos que vai produzir, informe as quantidades e visualize a tabela consolidada de todos os insumos necessários.
@@ -240,15 +242,13 @@ O módulo de **Insumos (BOM — Bill of Materials)** é totalmente opcional e in
    - Você continua com total liberdade para **alterar manualmente qualquer quantidade**, **desmarcar produtos** que não vai montar ou **marcar produtos com estoque zerado** informando a quantidade desejada.
    - Na tabela de insumos, o Modo Grupos exibe para cada componente: **Necessário**, **Em Estoque** e **Falta** (quanto precisa comprar/repor).
 
-### 9.3. Insumos Substitutos e Alocação Inteligente de Sobra
-Quando um insumo principal não tem estoque suficiente mas você possui componentes equivalentes/substitutos:
-1. Dentro do **Relatório de Necessidade**, **clique sobre a linha do insumo** desejado.
-2. Pesquise e adicione um ou mais **Insumos Substitutos** para aquele item (o vínculo fica salvo no sistema e sincronizado com o Supabase).
-3. **Como o Relatório Calcula o Saldo com Substitutos:**
-   - O relatório exibe no estoque disponível a **soma do insumo principal + substitutos**, sinalizando visualmente em destaque (**aviso de principal insuficiente**) sempre que o saldo do insumo principal sozinho não cobre a necessidade.
-   - **Regra de Prioridade como Principal (Sem Dupla Contagem):** Se um insumo substituto **também está cadastrado como insumo principal** de alguma placa no mesmo relatório, o sistema primeiro separa toda a quantidade necessária para atender à sua demanda como principal e utiliza como substituto do outro item **apenas a quantidade sobrante**.
-   > *Exemplo prático:* Suponha que o insumo principal seja o **Resistor 1M 5%** (necessário: `2000`, em estoque: `1000`) e seu substituto seja o **Resistor 1M 1%** (em estoque: `1500`), mas o **Resistor 1M 1%** também é exigido como principal na mesma placa (`600` unidades). O sistema reserva primeiro os `600` principais do `1%` e usa apenas os **`900` restantes** como substituto do `5%` (`1000 + 900 = 1900`), apontando com exatidão que ainda faltam **`100` unidades** do `5%`.
-4. Ao final, exporte o Relatório de Necessidade completo (incluindo o detalhamento de substitutos e alertas) em **`Exportar PDF`**, **`Imprimir`** ou **`Salvar / Copiar CSV`**.
+### 9.3. Insumos Substitutos por Produto e Alocação Inteligente de Sobra
+Os insumos substitutos são configurados **dentro dos insumos de cada produto** (e não de forma global no relatório), garantindo que um componente equivalente em uma placa nunca seja aplicado indevidamente em outra placa que exija o componente exato:
+1. **Isolamento por Produto:** Se a *Placa A* autoriza o substituto `Resistor 1M 1%` no lugar do `Resistor 1M 5%`, mas a *Placa B* não autoriza, o Relatório de Necessidade prioriza o estoque principal do `5%` para a *Placa B* e utiliza a sobra do `1%` **exclusivamente** para cobrir a demanda da *Placa A* (exibindo claramente qual produto autorizou cada substituto).
+2. **Sinalização de Principal Insuficiente:** Sempre que o saldo do insumo principal sozinho não cobre a necessidade, o relatório destaca o aviso **Principal insuf. — usa substituto** e exibe a composição `Princ. + Subst.`.
+3. **Regra de Prioridade como Principal (Sem Dupla Contagem):** Se um insumo substituto **também está cadastrado como insumo principal** de alguma placa no mesmo relatório, o sistema primeiro separa toda a quantidade necessária para atender à sua demanda como principal e utiliza como substituto do outro item **apenas a quantidade sobrante**.
+   > *Exemplo prático:* Suponha que na *Placa A* o insumo principal seja o **Resistor 1M 5%** (necessário: `2000`, em estoque: `1000`) com substituto **Resistor 1M 1%** (em estoque: `1500`), mas o **Resistor 1M 1%** também seja exigido como principal na mesma placa (`600` unidades). O sistema reserva primeiro os `600` principais do `1%` e usa apenas os **`900` restantes** como substituto do `5%` (`1000 + 900 = 1900`), apontando com exatidão que ainda faltam **`100` unidades** do `5%`.
+4. Ao final, exporte o Relatório de Necessidade completo (incluindo o detalhamento por produto dos substitutos e alertas) em **`Exportar PDF`**, **`Imprimir`** ou **`Salvar / Copiar CSV`**.
 
 ---
 
@@ -424,8 +424,8 @@ Edite o grupo e preencha o campo **Estoque Mínimo** (e opcionalmente a **Quanti
 ### 3. "Como funciona a quantidade automática no Relatório de Necessidade dentro dos Grupos?"
 Nos grupos, a ordem de cima para baixo (`1º`, `2º`, `3º`...) representa a sequência de montagem. Ao gerar o Relatório de Necessidade na aba Grupos, a quantidade sugerida para montar o item na posição `N` é preenchida automaticamente com o estoque disponível na posição anterior (`N-1`), mesmo que a posição anterior esteja marcada para não entrar no relatório. Você pode editar qualquer número manualmente antes de gerar o PDF/CSV.
 
-### 4. "Como adiciono um insumo substituto no Relatório de Necessidade?"
-Dentro da janela do Relatório de Necessidade, basta **clicar na linha do insumo** desejado e escolher um ou mais produtos substitutos. O sistema soma o saldo do principal com a sobra disponível dos substitutos (garantindo que, se o substituto também for usado como principal no mesmo relatório, sua demanda principal seja reservada primeiro).
+### 4. "Como adiciono um insumo substituto para um produto?"
+Abra o menu `⋮` do produto desejado -> **Insumos / Lista de Materiais** (ou pelo botão **Gerenciar Insumos** dentro de *Editar item*), marque o insumo principal e clique em **`+ Substituto neste produto`** logo abaixo dele. Assim, o substituto vale exclusivamente para aquele produto — em outros produtos onde não for marcado, ele não será usado como substituto. No Relatório de Necessidade, o sistema soma o saldo principal com a sobra livre dos substitutos (reservando primeiro qualquer demanda principal do próprio substituto).
 
 ### 5. "No Windows 7 não consigo rolar a barra de categorias com o mouse — como faço?"
 Na versão Windows 7 (`LuxprymeStock-Win7.zip`), use os **botões de seta `<` (esquerda) e `>` (direita)** posicionados nas extremidades das barras de setores e categorias para deslocar horizontalmente com um clique.

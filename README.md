@@ -32,7 +32,7 @@ O **Estoque Luxpryme** adota uma identidade visual sóbria, funcional e moderna,
   * ⚪ **Cinza Slate (`#64748B`):** Setor Outros (almoxarifado geral, manutenção fabril, civil e insumos de apoio).
   * 🟣 **Cores Customizadas:** Novos setores criados pela supervisão podem receber cores exclusivas (ex: Roxo para *Embalamento*, Laranja para *Preparação*).
 * **Feedback de Estoque e Grupos:**
-  * 🔵 **Borda Azul Claro (`#93C5FD`):** Destaque limpo que separa visualmente cada grupo de produto na aba Grupos.
+  * 🔵 **Borda Azul Claro (`#93C5FD`):** Destaque limpo que separa visualmente cada card de produto no estoque e cada grupo na aba Grupos.
   * 🟢 **Verde (`#16A34A`):** Estoque Saudável / Normal.
   * 🟡 **Âmbar (`#D97706`):** Estoque Baixo ou Insumo Principal Insuficiente (complementado por substituto).
   * 🔴 **Vermelho (`#DC2626`):** Estoque Esgotado, Grupo Abaixo do Mínimo (borda vermelha de alerta) ou Saldo Negativo.
@@ -82,7 +82,7 @@ flowchart TD
 * **Cadastro Opcional de Insumos por Item:** Associe os componentes/insumos necessários para montar cada placa ou produto (quantidade por unidade fabricada).
 * **Relatório de Necessidade (PDF e CSV):** Selecione os produtos e quantidades a fabricar para obter a lista consolidada de todos os insumos necessários, com **Necessário**, **Em Estoque** e **Falta Comprar/Repor**.
 * **Herança Automática de Posição nos Grupos:** Ao abrir o Relatório de Necessidade na aba **Grupos**, os itens elegíveis vêm pré-selecionados automaticamente e a quantidade a montar da **Posição `N`** herda automaticamente o saldo atual da **Posição `N-1`** (mesmo que a posição anterior esteja marcada para não entrar no relatório), mantendo edição manual livre.
-* **Insumos Substitutos com Prioridade de Demanda Principal:** Clique em qualquer insumo no Relatório de Necessidade para cadastrar **insumos substitutos**. O saldo disponível considera `Principal + Substitutos` com sinalização clara quando o principal não basta — e, se o substituto também for usado como insumo principal no mesmo relatório, o sistema **reserva primeiro a demanda principal dele** e empresta apenas a **sobra real** sem dupla contagem.
+* **Insumos Substitutos Específicos por Produto com Prioridade de Demanda Principal:** Dentro da lista de insumos de cada produto (`Insumos / Lista de Materiais`), cadastre **insumos substitutos** válidos especificamente para aquele produto — um substituto autorizado na *Placa A* não é usado na *Placa B* se não estiver autorizado lá. No Relatório de Necessidade, o saldo considera `Principal + Substitutos` com sinalização clara quando o principal não basta e, se o substituto também for exigido como insumo principal no mesmo relatório, o sistema **reserva primeiro a demanda principal dele** e empresta apenas a **sobra real** sem dupla contagem.
 
 ### 4. Relatórios Avançados em PDF e CSV (Setor com Filtro por Categorias, Grupos, Necessidade e Histórico)
 * **Filtro por Categorias no Relatório de Setor:** Escolha uma ou múltiplas categorias específicas ao gerar o relatório de setor.

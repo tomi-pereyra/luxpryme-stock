@@ -13,7 +13,6 @@ import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_bom_item_model.dart';
 import '../../../data/models/product_group_model.dart';
 import '../../../data/models/product_model.dart';
-import '../../../data/models/product_substitute_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'sector_report_dialog.dart';
 
@@ -36,6 +35,8 @@ class BomSubstituteContribution {
   final double contributedStock;
   /// Quanto dessa sobra foi efetivamente alocado para cobrir falta do insumo principal.
   final double usedToCoverShortfall;
+  /// Nomes dos produtos selecionados que autorizam este substituto especificamente.
+  final List<String> allowedForParents;
 
   const BomSubstituteContribution({
     required this.substitute,
@@ -43,6 +44,7 @@ class BomSubstituteContribution {
     required this.reservedAsPrimary,
     required this.contributedStock,
     required this.usedToCoverShortfall,
+    this.allowedForParents = const [],
   });
 }
 
@@ -250,17 +252,18 @@ class BomReportDialog extends StatefulWidget {
   /// Quando [recursiveSubAssemblies] está ativo, explode também sub-insumos de
   /// componentes que possuam sua própria lista de insumos (com proteção contra ciclos).
   ///
-  /// Quando [allSubstitutes] possui vínculos de substitutos:
-  /// 1. Primeiro reserva o estoque de cada insumo para atender a SUA PRÓPRIA demanda principal.
-  /// 2. Apenas a sobra livre (`max(0, estoque - demandaPrincipal)`) de um substituto fica
-  ///    disponível para cobrir a falta de outro insumo principal (sem duplicar a mesma sobra).
-  /// 3. O estoque exibido de cada insumo é `primaryStock + substituteStock` e sinaliza
-  ///    claramente quando o estoque do insumo principal não é suficiente sozinho.
+  /// Regras de insumos substitutos (específicos por produto em [ProductBomItemModel.substituteProductIds]):
+  /// 1. Primeiro reserva o estoque de cada insumo para atender à SUA PRÓPRIA demanda principal.
+  /// 2. Para cada insumo principal, prioriza o estoque principal para os produtos que NÃO
+  ///    aceitam substitutos (inflexíveis), maximizando a cobertura real.
+  /// 3. Um substituto só pode cobrir a falta do(s) produto(s) onde foi expressamente
+  ///    cadastrado como substituto daquele insumo — nunca vaza para outro produto!
+  /// 4. Apenas a sobra livre (`max(0, estoque - demandaPrincipal)`) de um substituto é
+  ///    alocada (sem nunca duplicar a mesma sobra).
   static List<BomRequiredComponent> calculateRequiredInputs({
     required List<BomBuildSelection> selections,
     required List<ProductBomItemModel> allBomItems,
     required List<ProductModel> allProducts,
-    List<ProductSubstituteModel> allSubstitutes = const [],
     bool recursiveSubAssemblies = false,
   }) {
     double round3(double v) => (v * 1000).roundToDouble() / 1000;
@@ -271,17 +274,10 @@ class BomReportDialog extends StatefulWidget {
       (bomByParent[b.parentProductId] ??= []).add(b);
     }
 
-    final subsByPrimary = <String, List<ProductSubstituteModel>>{};
-    for (final s in allSubstitutes) {
-      if (s.primaryProductId == s.substituteProductId) continue;
-      (subsByPrimary[s.primaryProductId] ??= []).add(s);
-    }
-    for (final list in subsByPrimary.values) {
-      list.sort((a, b) => a.priority.compareTo(b.priority));
-    }
-
     final Map<String, double> totalByComponent = {};
     final Map<String, Map<String, double>> usagesByComponent = {};
+    // Demanda fracionada por produto/regra de substituto para cada insumo principal
+    final Map<String, List<_ComponentDemandSlice>> slicesByComponent = {};
 
     void accumulate({
       required String parentId,
@@ -312,6 +308,30 @@ class BomReportDialog extends StatefulWidget {
           totalByComponent[compId] = round3((totalByComponent[compId] ?? 0.0) + needed);
           final usageMap = usagesByComponent[compId] ??= {};
           usageMap[rootParentName] = round3((usageMap[rootParentName] ?? 0.0) + needed);
+
+          final validSubs = bom.substituteProductIds
+              .where((subId) {
+                if (subId == compId) return false;
+                final subProd = productById[subId];
+                return subProd != null && !subProd.isArchived;
+              })
+              .toList();
+
+          final slices = slicesByComponent[compId] ??= [];
+          final subsKey = validSubs.join(',');
+          final existingIdx = slices.indexWhere(
+            (s) => s.parentName == rootParentName && s.subsKey == subsKey,
+          );
+          if (existingIdx >= 0) {
+            slices[existingIdx].needed = round3(slices[existingIdx].needed + needed);
+          } else {
+            slices.add(_ComponentDemandSlice(
+              parentName: rootParentName,
+              needed: needed,
+              allowedSubstituteIds: validSubs,
+              subsKey: subsKey,
+            ));
+          }
         }
       }
     }
@@ -348,38 +368,61 @@ class BomReportDialog extends StatefulWidget {
       surplusPool[p.id] = surplus;
     }
 
-    // FASE 2: Aloca sobras dos substitutos para os insumos principais que estão em falta.
-    // Consome do `surplusPool` para nunca contar a mesma sobra duas vezes em dois itens em falta.
+    // FASE 2: Para cada insumo principal, aloca primeiro o estoque principal aos produtos
+    // sem substitutos (inflexíveis) e depois usa sobras APENAS dos substitutos autorizados
+    // naquele produto específico.
     final allocatedFromSub = <String, Map<String, double>>{};
+    final missingByComponent = <String, double>{};
     final lentToPrimariesMap = <String, List<({String primaryName, double quantity})>>{};
 
     for (final compId in orderedPrimaryIds) {
       final comp = productById[compId]!;
-      final req = totalByComponent[compId]!;
-      double remainingShortfall = req > comp.quantity ? round3(req - comp.quantity) : 0.0;
-      if (remainingShortfall <= 0) continue;
+      final slices = slicesByComponent[compId] ?? const <_ComponentDemandSlice>[];
 
-      final subLinks = subsByPrimary[compId] ?? const [];
-      for (final subLink in subLinks) {
-        if (remainingShortfall <= 0) break;
-        final subId = subLink.substituteProductId;
-        final subProd = productById[subId];
-        if (subProd == null || subProd.isArchived) continue;
-        final avail = surplusPool[subId] ?? 0.0;
-        if (avail <= 0) continue;
+      // Produtos com menos opções de substituto (0 primeiro) recebem prioridade do estoque principal
+      slices.sort((a, b) {
+        final cmp = a.allowedSubstituteIds.length.compareTo(b.allowedSubstituteIds.length);
+        if (cmp != 0) return cmp;
+        return a.parentName.toLowerCase().compareTo(b.parentName.toLowerCase());
+      });
 
-        final take = avail >= remainingShortfall ? remainingShortfall : avail;
-        final cleanTake = round3(take);
-        if (cleanTake <= 0) continue;
-
-        surplusPool[subId] = round3(avail - cleanTake);
-        remainingShortfall = round3(remainingShortfall - cleanTake);
-        (allocatedFromSub[compId] ??= {})[subId] =
-            round3(((allocatedFromSub[compId]?[subId]) ?? 0.0) + cleanTake);
-        (lentToPrimariesMap[subId] ??= []).add(
-          (primaryName: comp.name, quantity: cleanTake),
-        );
+      double remainingPrimary = round3(comp.quantity);
+      for (final slice in slices) {
+        final takePrimary = remainingPrimary >= slice.needed ? slice.needed : remainingPrimary;
+        final cleanTake = round3(takePrimary);
+        remainingPrimary = round3(remainingPrimary - cleanTake);
+        slice.shortfall = round3(slice.needed - cleanTake);
       }
+
+      // Aloca sobras dos substitutos autorizados especificamente em cada produto em falta
+      for (final slice in slices) {
+        if (slice.shortfall <= 0 || slice.allowedSubstituteIds.isEmpty) continue;
+        for (final subId in slice.allowedSubstituteIds) {
+          if (slice.shortfall <= 0) break;
+          final avail = surplusPool[subId] ?? 0.0;
+          if (avail <= 0) continue;
+
+          final take = avail >= slice.shortfall ? slice.shortfall : avail;
+          final cleanTake = round3(take);
+          if (cleanTake <= 0) continue;
+
+          surplusPool[subId] = round3(avail - cleanTake);
+          slice.shortfall = round3(slice.shortfall - cleanTake);
+          (allocatedFromSub[compId] ??= {})[subId] =
+              round3(((allocatedFromSub[compId]?[subId]) ?? 0.0) + cleanTake);
+          (lentToPrimariesMap[subId] ??= []).add(
+            (primaryName: '${comp.name} [${slice.parentName}]', quantity: cleanTake),
+          );
+        }
+      }
+
+      double totalMissing = 0.0;
+      for (final slice in slices) {
+        if (slice.shortfall > 0) {
+          totalMissing = round3(totalMissing + slice.shortfall);
+        }
+      }
+      missingByComponent[compId] = totalMissing;
     }
 
     // FASE 3: Consolida o resultado final de cada insumo principal
@@ -388,22 +431,52 @@ class BomReportDialog extends StatefulWidget {
       final comp = productById[compId]!;
       final req = totalByComponent[compId]!;
       final primaryStock = round3(comp.quantity);
+      final missing = missingByComponent[compId] ?? 0.0;
+      final slices = slicesByComponent[compId] ?? const <_ComponentDemandSlice>[];
 
-      final subLinks = subsByPrimary[compId] ?? const [];
-      final seenSubIds = <String>{};
+      // Mapeia todos os substitutos autorizados por pelo menos um produto selecionado
+      final orderedSubIds = <String>[];
+      final parentsBySubId = <String, List<String>>{};
+      final eligibleDemandBySubId = <String, double>{};
+      for (final slice in slices) {
+        for (final subId in slice.allowedSubstituteIds) {
+          if (!parentsBySubId.containsKey(subId)) {
+            orderedSubIds.add(subId);
+            parentsBySubId[subId] = [];
+            eligibleDemandBySubId[subId] = 0.0;
+          }
+          if (!parentsBySubId[subId]!.contains(slice.parentName)) {
+            parentsBySubId[subId]!.add(slice.parentName);
+          }
+          eligibleDemandBySubId[subId] =
+              round3((eligibleDemandBySubId[subId] ?? 0.0) + slice.needed);
+        }
+      }
+
       final contributions = <BomSubstituteContribution>[];
       double totalSubStock = 0.0;
       double totalUsedFromSubs = 0.0;
 
-      for (final subLink in subLinks) {
-        final subId = subLink.substituteProductId;
-        if (!seenSubIds.add(subId)) continue;
+      for (final subId in orderedSubIds) {
         final subProd = productById[subId];
         if (subProd == null || subProd.isArchived) continue;
 
         final usedForMe = allocatedFromSub[compId]?[subId] ?? 0.0;
         final remainingFreeSurplus = surplusPool[subId] ?? 0.0;
-        final contributed = round3(usedForMe + remainingFreeSurplus);
+        final eligibleDemand = eligibleDemandBySubId[subId] ?? 0.0;
+        final appliesToAllSlices = eligibleDemand >= req - 0.0001;
+
+        final double contributed;
+        if (appliesToAllSlices) {
+          contributed = round3(usedForMe + remainingFreeSurplus);
+        } else if (missing > 0) {
+          // Quando há falta em produto(s) que NÃO aceitam este substituto, contabiliza
+          // apenas o que efetivamente cobriu os produtos elegíveis para que Estoque + Falta fechem exatamente.
+          contributed = usedForMe;
+        } else {
+          final rawTotal = round3(usedForMe + remainingFreeSurplus);
+          contributed = rawTotal > eligibleDemand ? eligibleDemand : rawTotal;
+        }
 
         totalSubStock = round3(totalSubStock + contributed);
         totalUsedFromSubs = round3(totalUsedFromSubs + usedForMe);
@@ -414,11 +487,11 @@ class BomReportDialog extends StatefulWidget {
           reservedAsPrimary: reservedAsPrimaryById[subId] ?? 0.0,
           contributedStock: contributed,
           usedToCoverShortfall: usedForMe,
+          allowedForParents: List.unmodifiable(parentsBySubId[subId] ?? const []),
         ));
       }
 
       final combinedStock = round3(primaryStock + totalSubStock);
-      final missing = req > combinedStock ? round3(req - combinedStock) : 0.0;
 
       final usageMap = usagesByComponent[compId] ?? const {};
       final usages = usageMap.entries
@@ -464,7 +537,6 @@ class _BomReportDialogState extends State<BomReportDialog>
 
   late final Stream<List<ProductModel>> _productsStream;
   late final Stream<List<ProductBomItemModel>> _bomItemsStream;
-  late final Stream<List<ProductSubstituteModel>> _substitutesStream;
 
   bool get _hasGroupPreset => widget.fromGroups && widget.groupPreset != null;
 
@@ -479,18 +551,10 @@ class _BomReportDialogState extends State<BomReportDialog>
     _onlyFromGroups = _hasGroupPreset && (widget.groupPreset!.allGroupProductIds.isNotEmpty);
     _productsStream = InventoryService.instance.streamProducts();
     _bomItemsStream = InventoryService.instance.streamBomItems();
-    _substitutesStream = InventoryService.instance.streamProductSubstitutes();
 
     if (_hasGroupPreset) {
       _applyGroupPreset();
     }
-  }
-
-  Future<void> _openManageSubstitutesDialog(ProductModel primaryProduct) async {
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _ManageSubstitutesDialog(primaryProduct: primaryProduct),
-    );
   }
 
   void _applyGroupPreset() {
@@ -713,7 +777,10 @@ class _BomReportDialogState extends State<BomReportDialog>
                     final resNote = s.reservedAsPrimary > 0
                         ? ' (${ProductModel.formatQuantity(s.reservedAsPrimary)} $u res. princ.)'
                         : '';
-                    return '${s.substitute.name}: +${ProductModel.formatQuantity(s.contributedStock)} $u$resNote';
+                    final parentsNote = s.allowedForParents.isNotEmpty
+                        ? ' [p/ ${s.allowedForParents.join(", ")}]'
+                        : '';
+                    return '${s.substitute.name}$parentsNote: +${ProductModel.formatQuantity(s.contributedStock)} $u$resNote';
                   }).join(' | ');
                   details.write('\nSubstitutos: $subsSummary');
                 }
@@ -871,8 +938,12 @@ class _BomReportDialogState extends State<BomReportDialog>
           .map((us) => '${us.parentName.replaceAll(";", ",")} (${ProductModel.formatQuantity(us.quantity)} $u)')
           .join(' | ');
       final subsText = r.substitutes
-          .map((s) =>
-              '${s.substitute.name.replaceAll(";", ",")} (+${ProductModel.formatQuantity(s.contributedStock)} $u)')
+          .map((s) {
+            final pNote = s.allowedForParents.isNotEmpty
+                ? ' [p/ ${s.allowedForParents.map((n) => n.replaceAll(";", ",")).join(", ")}]'
+                : '';
+            return '${s.substitute.name.replaceAll(";", ",")}$pNote (+${ProductModel.formatQuantity(s.contributedStock)} $u)';
+          })
           .join(' | ');
       final flagPrinc = r.isPrimaryInsufficient ? 'SIM' : 'NAO';
       buffer.writeln(
@@ -923,12 +994,6 @@ class _BomReportDialogState extends State<BomReportDialog>
           initialData: InventoryService.instance.currentBomItems,
           builder: (context, bomSnap) {
             final allBomItems = bomSnap.data ?? InventoryService.instance.currentBomItems;
-            return StreamBuilder<List<ProductSubstituteModel>>(
-              stream: _substitutesStream,
-              initialData: InventoryService.instance.currentProductSubstitutes,
-              builder: (context, subSnap) {
-                final allSubstitutes =
-                    subSnap.data ?? InventoryService.instance.currentProductSubstitutes;
             final bomCountByParent = <String, int>{};
             for (final b in allBomItems) {
               bomCountByParent[b.parentProductId] =
@@ -953,7 +1018,6 @@ class _BomReportDialogState extends State<BomReportDialog>
               selections: selections,
               allBomItems: allBomItems,
               allProducts: allProducts,
-              allSubstitutes: allSubstitutes,
               recursiveSubAssemblies: _recursiveSubAssemblies,
             );
             final missingTotalCount = allRequired.where((r) => r.isMissing).length;
@@ -1471,20 +1535,22 @@ class _BomReportDialogState extends State<BomReportDialog>
                                             const SizedBox(height: 14),
 
                                             // Bloco 2: Todos os insumos necessários consolidados
-                                            Row(
+                                            Wrap(
+                                              alignment: WrapAlignment.spaceBetween,
+                                              crossAxisAlignment: WrapCrossAlignment.center,
+                                              spacing: 8,
+                                              runSpacing: 4,
                                               children: [
-                                                Expanded(
-                                                  child: Text(
-                                                    'Insumos Necessários Consolidados (${visibleRequired.length}):',
-                                                    style: GoogleFonts.inter(
-                                                      fontSize: 12.5,
-                                                      fontWeight: FontWeight.w800,
-                                                      color: const Color(0xFF059669),
-                                                    ),
+                                                Text(
+                                                  'Insumos Necessários Consolidados (${visibleRequired.length}):',
+                                                  style: GoogleFonts.inter(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: const Color(0xFF059669),
                                                   ),
                                                 ),
                                                 Text(
-                                                  'Clique em um insumo para definir substitutos',
+                                                  'Substitutos são definidos nos insumos de cada produto',
                                                   style: GoogleFonts.inter(
                                                     fontSize: 11,
                                                     fontStyle: FontStyle.italic,
@@ -1535,142 +1601,149 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                             '${us.parentName}: ${ProductModel.formatQuantity(us.quantity)} $u')
                                                         .join(' • ');
 
-                                                    return Material(
+                                                    return Container(
                                                       color: r.usesSubstitutes
                                                           ? const Color(0xFFFFFBEB)
                                                           : Colors.white,
-                                                      child: InkWell(
-                                                        onTap: () => _openManageSubstitutesDialog(
-                                                            r.component),
-                                                        child: Padding(
-                                                          padding: const EdgeInsets.symmetric(
-                                                              horizontal: 12, vertical: 9),
-                                                          child: Row(
-                                                            crossAxisAlignment:
-                                                                CrossAxisAlignment.start,
-                                                            children: [
-                                                              Expanded(
-                                                                child: Column(
+                                                      padding: const EdgeInsets.symmetric(
+                                                          horizontal: 12, vertical: 9),
+                                                      child: Row(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment.start,
+                                                        children: [
+                                                          Expanded(
+                                                            child: Column(
+                                                              crossAxisAlignment:
+                                                                  CrossAxisAlignment.start,
+                                                              children: [
+                                                                Wrap(
+                                                                  spacing: 6,
+                                                                  runSpacing: 4,
                                                                   crossAxisAlignment:
-                                                                      CrossAxisAlignment.start,
+                                                                      WrapCrossAlignment.center,
                                                                   children: [
-                                                                    Wrap(
-                                                                      spacing: 6,
-                                                                      runSpacing: 4,
-                                                                      crossAxisAlignment:
-                                                                          WrapCrossAlignment.center,
-                                                                      children: [
-                                                                        if (code.isNotEmpty)
-                                                                          Text(
-                                                                            code,
-                                                                            style: GoogleFonts
-                                                                                .robotoMono(
-                                                                              fontSize: 11,
-                                                                              fontWeight:
-                                                                                  FontWeight.w700,
-                                                                              color: AppColors
-                                                                                  .primaryDark,
-                                                                            ),
+                                                                    if (code.isNotEmpty)
+                                                                      Text(
+                                                                        code,
+                                                                        style: GoogleFonts
+                                                                            .robotoMono(
+                                                                          fontSize: 11,
+                                                                          fontWeight:
+                                                                              FontWeight.w700,
+                                                                          color: AppColors
+                                                                              .primaryDark,
+                                                                        ),
+                                                                      ),
+                                                                    Text(
+                                                                      r.component.name,
+                                                                      style: GoogleFonts.inter(
+                                                                        fontSize: 12.5,
+                                                                        fontWeight:
+                                                                            FontWeight.w700,
+                                                                      ),
+                                                                    ),
+                                                                    if (r.hasSubstitutesConfigured)
+                                                                      Container(
+                                                                        padding: const EdgeInsets
+                                                                            .symmetric(
+                                                                            horizontal: 6,
+                                                                            vertical: 1.5),
+                                                                        decoration: BoxDecoration(
+                                                                          color: const Color(
+                                                                              0xFFEDE9FE),
+                                                                          borderRadius:
+                                                                              BorderRadius.circular(
+                                                                                  5),
+                                                                          border: Border.all(
+                                                                            color: const Color(
+                                                                                0xFFC4B5FD),
                                                                           ),
-                                                                        Text(
-                                                                          r.component.name,
+                                                                        ),
+                                                                        child: Row(
+                                                                          mainAxisSize:
+                                                                              MainAxisSize.min,
+                                                                          children: [
+                                                                            const Icon(
+                                                                              Icons
+                                                                                  .swap_horiz_rounded,
+                                                                              size: 11.5,
+                                                                              color:
+                                                                                  Color(0xFF6D28D9),
+                                                                            ),
+                                                                            const SizedBox(
+                                                                                width: 3),
+                                                                            Text(
+                                                                              'Substitutos (${r.substitutes.length})',
+                                                                              style:
+                                                                                  GoogleFonts.inter(
+                                                                                fontSize: 10,
+                                                                                fontWeight:
+                                                                                    FontWeight.w700,
+                                                                                color: const Color(
+                                                                                    0xFF6D28D9),
+                                                                              ),
+                                                                            ),
+                                                                          ],
+                                                                        ),
+                                                                      ),
+                                                                  ],
+                                                                ),
+                                                                const SizedBox(height: 2),
+                                                                Text(
+                                                                  'Usado em: $usageStr',
+                                                                  style: GoogleFonts.inter(
+                                                                    fontSize: 11,
+                                                                    color: AppColors.textSecondary,
+                                                                  ),
+                                                                ),
+                                                                if (r.hasSubstitutesConfigured) ...[
+                                                                  const SizedBox(height: 4),
+                                                                  Wrap(
+                                                                    spacing: 6,
+                                                                    runSpacing: 4,
+                                                                    children: r.substitutes
+                                                                        .map((sub) {
+                                                                      final su = sub
+                                                                          .substitute.unitSymbol;
+                                                                      final reservedNote = sub
+                                                                                  .reservedAsPrimary >
+                                                                              0
+                                                                          ? ' (res. princ.: ${ProductModel.formatQuantity(sub.reservedAsPrimary, useThousandSeparator: true)} $su)'
+                                                                          : '';
+                                                                      final parentsPrefix = sub
+                                                                              .allowedForParents
+                                                                              .isNotEmpty
+                                                                          ? 'Subst. (${sub.allowedForParents.join(", ")}): '
+                                                                          : 'Subst.: ';
+                                                                      return Container(
+                                                                        padding: const EdgeInsets
+                                                                            .symmetric(
+                                                                            horizontal: 6,
+                                                                            vertical: 2),
+                                                                        decoration: BoxDecoration(
+                                                                          color: const Color(
+                                                                              0xFFF5F3FF),
+                                                                          borderRadius:
+                                                                              BorderRadius.circular(
+                                                                                  5),
+                                                                          border: Border.all(
+                                                                              color: const Color(
+                                                                                  0xFFDDD6FE)),
+                                                                        ),
+                                                                        child: Text(
+                                                                          '$parentsPrefix${sub.substitute.name} (+${ProductModel.formatQuantity(sub.contributedStock, useThousandSeparator: true)} $su$reservedNote)',
                                                                           style: GoogleFonts.inter(
-                                                                            fontSize: 12.5,
+                                                                            fontSize: 10.2,
                                                                             fontWeight:
                                                                                 FontWeight.w700,
+                                                                            color: const Color(
+                                                                                0xFF5B21B6),
                                                                           ),
                                                                         ),
-                                                                        Container(
-                                                                          padding: const EdgeInsets
-                                                                              .symmetric(
-                                                                              horizontal: 6,
-                                                                              vertical: 1.5),
-                                                                          decoration: BoxDecoration(
-                                                                            color: r.hasSubstitutesConfigured
-                                                                                ? const Color(0xFFEDE9FE)
-                                                                                : AppColors.background,
-                                                                            borderRadius:
-                                                                                BorderRadius.circular(5),
-                                                                            border: Border.all(
-                                                                              color: r.hasSubstitutesConfigured
-                                                                                  ? const Color(0xFFC4B5FD)
-                                                                                  : AppColors.border,
-                                                                            ),
-                                                                          ),
-                                                                          child: Row(
-                                                                            mainAxisSize:
-                                                                                MainAxisSize.min,
-                                                                            children: [
-                                                                              Icon(
-                                                                                Icons.swap_horiz_rounded,
-                                                                                size: 11.5,
-                                                                                color: r.hasSubstitutesConfigured
-                                                                                    ? const Color(0xFF6D28D9)
-                                                                                    : AppColors.textSecondary,
-                                                                              ),
-                                                                              const SizedBox(width: 3),
-                                                                              Text(
-                                                                                r.hasSubstitutesConfigured
-                                                                                    ? 'Substitutos (${r.substitutes.length})'
-                                                                                    : '+ Substituto',
-                                                                                style: GoogleFonts.inter(
-                                                                                  fontSize: 10,
-                                                                                  fontWeight:
-                                                                                      FontWeight.w700,
-                                                                                  color: r.hasSubstitutesConfigured
-                                                                                      ? const Color(0xFF6D28D9)
-                                                                                      : AppColors.textSecondary,
-                                                                                ),
-                                                                              ),
-                                                                            ],
-                                                                          ),
-                                                                        ),
-                                                                      ],
-                                                                    ),
-                                                                    const SizedBox(height: 2),
-                                                                    Text(
-                                                                      'Usado em: $usageStr',
-                                                                      style: GoogleFonts.inter(
-                                                                        fontSize: 11,
-                                                                        color:
-                                                                            AppColors.textSecondary,
-                                                                      ),
-                                                                    ),
-                                                                    if (r.hasSubstitutesConfigured) ...[
-                                                                      const SizedBox(height: 4),
-                                                                      Wrap(
-                                                                        spacing: 6,
-                                                                        runSpacing: 4,
-                                                                        children: r.substitutes.map((sub) {
-                                                                          final su = sub.substitute.unitSymbol;
-                                                                          final reservedNote =
-                                                                              sub.reservedAsPrimary > 0
-                                                                                  ? ' (res. princ.: ${ProductModel.formatQuantity(sub.reservedAsPrimary, useThousandSeparator: true)} $su)'
-                                                                                  : '';
-                                                                          return Container(
-                                                                            padding: const EdgeInsets
-                                                                                .symmetric(
-                                                                                horizontal: 6,
-                                                                                vertical: 2),
-                                                                            decoration: BoxDecoration(
-                                                                              color: const Color(0xFFF5F3FF),
-                                                                              borderRadius:
-                                                                                  BorderRadius.circular(5),
-                                                                              border: Border.all(
-                                                                                  color: const Color(0xFFDDD6FE)),
-                                                                            ),
-                                                                            child: Text(
-                                                                              'Subst.: ${sub.substitute.name} (+${ProductModel.formatQuantity(sub.contributedStock, useThousandSeparator: true)} $su$reservedNote)',
-                                                                              style: GoogleFonts.inter(
-                                                                                fontSize: 10.2,
-                                                                                fontWeight: FontWeight.w700,
-                                                                                color: const Color(0xFF5B21B6),
-                                                                              ),
-                                                                            ),
-                                                                          );
-                                                                        }).toList(),
-                                                                      ),
-                                                                    ],
+                                                                      );
+                                                                    }).toList(),
+                                                                  ),
+                                                                ],
                                                                     if (r.lentToPrimaries.isNotEmpty) ...[
                                                                       const SizedBox(height: 3),
                                                                       Text(
@@ -1777,88 +1850,84 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                               ),
                                                             ],
                                                           ),
-                                                        ),
-                                                      ),
-                                                    );
-                                                  },
-                                                ),
-                                              ),
-                                          ],
-                                        ),
+                                                        );
+                                                      },
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
+                          ),
+                          const SizedBox(height: 14),
 
-                      // Rodapé com botões de exportação
-                      Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: [
-                          TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: const Text('Fechar'),
-                          ),
-                          if (selections.isNotEmpty && _tabController.index == 0)
-                            OutlinedButton.icon(
-                              icon: const Icon(Icons.visibility_outlined, size: 18),
-                              label: const Text('Ver Insumos'),
-                              onPressed: () => _tabController.animateTo(1),
-                            ),
-                          OutlinedButton.icon(
-                            icon: const Icon(Icons.table_view_outlined, size: 18),
-                            label: const Text('Salvar / Copiar CSV'),
-                            onPressed: selections.isEmpty
-                                ? null
-                                : () => _exportCsv(selections, visibleRequired),
-                          ),
-                          OutlinedButton.icon(
-                            icon: _isPrinting
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.print_outlined, size: 18),
-                            label: Text(_isPrinting ? 'Imprimindo...' : 'Imprimir'),
-                            onPressed: (selections.isEmpty || _isPrinting || _isExporting)
-                                ? null
-                                : () => _printPdf(selections, visibleRequired),
-                          ),
-                          ElevatedButton.icon(
-                            icon: _isExporting
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.picture_as_pdf_outlined, size: 18),
-                            label: Text(_isExporting ? 'Exportando PDF...' : 'Exportar PDF'),
-                            onPressed: (selections.isEmpty || _isExporting || _isPrinting)
-                                ? null
-                                : () => _exportPdf(selections, visibleRequired),
+                          // Rodapé com botões de exportação
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              TextButton(
+                                onPressed: () => Navigator.of(context).pop(),
+                                child: const Text('Fechar'),
+                              ),
+                              if (selections.isNotEmpty && _tabController.index == 0)
+                                OutlinedButton.icon(
+                                  icon: const Icon(Icons.visibility_outlined, size: 18),
+                                  label: const Text('Ver Insumos'),
+                                  onPressed: () => _tabController.animateTo(1),
+                                ),
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.table_view_outlined, size: 18),
+                                label: const Text('Salvar / Copiar CSV'),
+                                onPressed: selections.isEmpty
+                                    ? null
+                                    : () => _exportCsv(selections, visibleRequired),
+                              ),
+                              OutlinedButton.icon(
+                                icon: _isPrinting
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.print_outlined, size: 18),
+                                label: Text(_isPrinting ? 'Imprimindo...' : 'Imprimir'),
+                                onPressed: (selections.isEmpty || _isPrinting || _isExporting)
+                                    ? null
+                                    : () => _printPdf(selections, visibleRequired),
+                              ),
+                              ElevatedButton.icon(
+                                icon: _isExporting
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                                label: Text(_isExporting ? 'Exportando PDF...' : 'Exportar PDF'),
+                                onPressed: (selections.isEmpty || _isExporting || _isPrinting)
+                                    ? null
+                                    : () => _exportPdf(selections, visibleRequired),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            );
+                );
               },
             );
           },
         );
-      },
-    );
-  }
+      }
 
   Widget _buildSummaryChip({
     required String label,
@@ -1883,279 +1952,17 @@ class _BomReportDialogState extends State<BomReportDialog>
   }
 }
 
-/// Modal para selecionar um ou mais insumos substitutos para um insumo principal.
-class _ManageSubstitutesDialog extends StatefulWidget {
-  final ProductModel primaryProduct;
+class _ComponentDemandSlice {
+  final String parentName;
+  double needed;
+  final List<String> allowedSubstituteIds;
+  final String subsKey;
+  double shortfall = 0.0;
 
-  const _ManageSubstitutesDialog({required this.primaryProduct});
-
-  @override
-  State<_ManageSubstitutesDialog> createState() => _ManageSubstitutesDialogState();
-}
-
-class _ManageSubstitutesDialogState extends State<_ManageSubstitutesDialog> {
-  final TextEditingController _searchController = TextEditingController();
-  String _searchQuery = '';
-  bool _isSaving = false;
-  late final List<String> _selectedSubstituteIds;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectedSubstituteIds = InventoryService.instance
-        .getSubstitutesForProduct(widget.primaryProduct.id)
-        .map((s) => s.substituteProductId)
-        .toList();
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  void _toggleSubstitute(String productId) {
-    setState(() {
-      if (_selectedSubstituteIds.contains(productId)) {
-        _selectedSubstituteIds.remove(productId);
-      } else {
-        _selectedSubstituteIds.add(productId);
-      }
-    });
-  }
-
-  Future<void> _save() async {
-    setState(() => _isSaving = true);
-    try {
-      await InventoryService.instance.setProductSubstitutes(
-        widget.primaryProduct.id,
-        _selectedSubstituteIds,
-      );
-      if (mounted) {
-        Navigator.of(context).pop();
-        AppSnackBar.show(
-          context,
-          backgroundColor: AppColors.stockNormal,
-          message: _selectedSubstituteIds.isEmpty
-              ? 'Substitutos removidos de "${widget.primaryProduct.name}".'
-              : '${_selectedSubstituteIds.length} substituto(s) salvo(s) para "${widget.primaryProduct.name}".',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final allActive = InventoryService.instance.activeProducts
-        .where((p) => p.id != widget.primaryProduct.id)
-        .toList();
-
-    final filtered = allActive.where((p) {
-      if (_selectedSubstituteIds.contains(p.id)) {
-        if (_searchQuery.trim().isEmpty) return true;
-        return p.matchesSearch(_searchQuery);
-      }
-      if (_searchQuery.trim().isEmpty) return true;
-      return p.matchesSearch(_searchQuery);
-    }).toList();
-
-    filtered.sort((a, b) {
-      final aIdx = _selectedSubstituteIds.indexOf(a.id);
-      final bIdx = _selectedSubstituteIds.indexOf(b.id);
-      final aSel = aIdx != -1;
-      final bSel = bIdx != -1;
-      if (aSel != bSel) return aSel ? -1 : 1;
-      if (aSel && bSel) return aIdx.compareTo(bIdx);
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    });
-
-    final visible = _searchQuery.trim().isEmpty && filtered.length > 150
-        ? filtered.take(150).toList()
-        : filtered;
-
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 680),
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEDE9FE),
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: const Icon(
-                      Icons.swap_horiz_rounded,
-                      color: Color(0xFF6D28D9),
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Substitutos de: ${widget.primaryProduct.name}',
-                          style: GoogleFonts.inter(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        Text(
-                          'O relatório soma a sobra livre dos substitutos (após reservar a demanda própria de cada substituto como principal).',
-                          style: GoogleFonts.inter(
-                            fontSize: 11.5,
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.close),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _searchController,
-                onChanged: (v) => setState(() => _searchQuery = v),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Pesquisar insumo substituto por nome ou código...',
-                  prefixIcon: const Icon(Icons.search, size: 19),
-                  suffixIcon: _searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _searchQuery = '');
-                          },
-                        )
-                      : null,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: visible.isEmpty
-                      ? Center(
-                          child: Text(
-                            'Nenhum item encontrado.',
-                            style: GoogleFonts.inter(color: AppColors.textMuted),
-                          ),
-                        )
-                      : ListView.separated(
-                          itemCount: visible.length,
-                          separatorBuilder: (_, _) =>
-                              const Divider(height: 1, color: AppColors.border),
-                          itemBuilder: (context, idx) {
-                            final p = visible[idx];
-                            final isSel = _selectedSubstituteIds.contains(p.id);
-                            final code = (p.internalCode ?? p.code ?? '').trim();
-
-                            return Container(
-                              color: isSel
-                                  ? const Color(0xFFF5F3FF)
-                                  : Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                              child: Row(
-                                children: [
-                                  Checkbox(
-                                    activeColor: const Color(0xFF7C3AED),
-                                    value: isSel,
-                                    onChanged: (_) => _toggleSubstitute(p.id),
-                                  ),
-                                  Expanded(
-                                    child: InkWell(
-                                      onTap: () => _toggleSubstitute(p.id),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            p.name,
-                                            style: GoogleFonts.inter(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          Wrap(
-                                            spacing: 8,
-                                            children: [
-                                              if (code.isNotEmpty)
-                                                Text(
-                                                  'Cód: $code',
-                                                  style: GoogleFonts.robotoMono(
-                                                    fontSize: 11,
-                                                    color: AppColors.primaryDark,
-                                                  ),
-                                                ),
-                                              Text(
-                                                'Estoque: ${ProductModel.formatQuantity(p.quantity, useThousandSeparator: true)} ${p.unitSymbol}',
-                                                style: GoogleFonts.inter(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: p.quantity > 0
-                                                      ? AppColors.stockNormal
-                                                      : AppColors.stockZero,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ),
-              if (_searchQuery.trim().isEmpty && filtered.length > 150)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Exibindo 150 de ${filtered.length} itens — use a busca acima para localizar qualquer componente.',
-                    style: GoogleFonts.inter(fontSize: 11, color: AppColors.textMuted),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
-                    child: const Text('Cancelar'),
-                  ),
-                  const SizedBox(width: 8),
-                  ElevatedButton.icon(
-                    onPressed: _isSaving ? null : _save,
-                    icon: const Icon(Icons.check, size: 18),
-                    label: Text('Salvar (${_selectedSubstituteIds.length} substituto(s))'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  _ComponentDemandSlice({
+    required this.parentName,
+    required this.needed,
+    required this.allowedSubstituteIds,
+    required this.subsKey,
+  });
 }

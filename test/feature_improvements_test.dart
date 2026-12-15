@@ -11,6 +11,7 @@ import 'package:luxpryme_stock/data/models/operator_pin_model.dart';
 import 'package:luxpryme_stock/data/models/stock_conflict_model.dart';
 import 'package:luxpryme_stock/data/models/stock_movement_model.dart';
 import 'package:luxpryme_stock/data/models/cart_item_model.dart';
+import 'package:luxpryme_stock/data/models/product_bom_item_model.dart';
 import 'package:luxpryme_stock/data/models/product_group_model.dart';
 import 'package:luxpryme_stock/data/services/inventory_service.dart';
 import 'package:luxpryme_stock/data/services/local_cache_service.dart';
@@ -2743,9 +2744,23 @@ void main() {
       await service.deleteProductGroup(grp.id);
     });
 
-    test('Insumos substitutos: reserva demanda principal primeiro, soma sobra sem duplicar e sinaliza principal insuficiente', () async {
+    test('Insumos substitutos por produto: isola por produto, reserva demanda principal primeiro e sinaliza principal insuficiente', () async {
       final service = InventoryService.instance;
       service.setMode(localMode: true);
+
+      // Verifica serialização/fallback em notes (zero SQL obrigatório)
+      final bomRoundTrip = ProductBomItemModel.fromMap(
+        const ProductBomItemModel(
+          id: 'bom-rt',
+          parentProductId: 'p-parent',
+          componentProductId: 'p-comp',
+          quantityPerUnit: 2,
+          notes: 'R1-R2',
+          substituteProductIds: ['p-sub-1', 'p-sub-2'],
+        ).toMap(forDatabaseInsert: true, encodeSubstitutesInNotes: true),
+      );
+      expect(bomRoundTrip.notes, equals('R1-R2'));
+      expect(bomRoundTrip.substituteProductIds, equals(['p-sub-1', 'p-sub-2']));
 
       const res5 = ProductModel(
         id: 'sub-res-5',
@@ -2771,43 +2786,64 @@ void main() {
         categoryIds: [],
         quantity: 200,
       );
-      const placa = ProductModel(
-        id: 'sub-placa-1',
-        name: 'Placa Teste Substitutos',
-        internalCode: 'PTS-1',
+      const placaA = ProductModel(
+        id: 'sub-placa-a',
+        name: 'Placa A (Aceita Substituto)',
+        internalCode: 'PTS-A',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 0,
+      );
+      const placaB = ProductModel(
+        id: 'sub-placa-b',
+        name: 'Placa B (Sem Substituto)',
+        internalCode: 'PTS-B',
         masterCategories: ['eletronica'],
         categoryIds: [],
         quantity: 0,
       );
 
-      for (final p in [res5, res1, resExtra, placa]) {
+      for (final p in [res5, res1, resExtra, placaA, placaB]) {
         await service.createProduct(p);
       }
 
-      // 1 placa usa 20x Resistor 1M 5% e 6x Resistor 1M 1%
+      // Placa A: 1 placa usa 20x Resistor 1M 5% (aceita 1M 1% como substituto) e 6x Resistor 1M 1%
       // Montando 100 placas: precisa 2000 do 5% (tem 1000) e 600 do 1% (tem 1500)
-      await service.setProductBomItems(placa.id, [
-        (componentProductId: res5.id, quantityPerUnit: 20, notes: null),
-        (componentProductId: res1.id, quantityPerUnit: 6, notes: null),
-      ]);
+      await service.setProductBomItems(
+        placaA.id,
+        [
+          (componentProductId: res5.id, quantityPerUnit: 20, notes: null),
+          (componentProductId: res1.id, quantityPerUnit: 6, notes: null),
+        ],
+        substitutesByComponentId: {
+          res5.id: [res5.id, placaA.id, res1.id, res1.id], // sanitiza auto-vínculo, pai e duplicados
+        },
+      );
+      final bomPlacaA = service.getBomItemsForProduct(placaA.id);
+      expect(
+        bomPlacaA.firstWhere((b) => b.componentProductId == res5.id).substituteProductIds,
+        equals([res1.id]),
+      );
 
-      // Cadastra Resistor 1M 1% como substituto de Resistor 1M 5% (e ignora auto-vínculo)
-      await service.setProductSubstitutes(res5.id, [res5.id, res1.id, res1.id]);
-      expect(service.getSubstitutesForProduct(res5.id).length, equals(1));
-      expect(service.getSubstitutesForProduct(res5.id).single.substituteProductId, equals(res1.id));
+      // Placa B: usa 10x Resistor 1M 5%, MAS NÃO autoriza 1M 1% como substituto!
+      await service.setProductBomItems(
+        placaB.id,
+        [
+          (componentProductId: res5.id, quantityPerUnit: 10, notes: null),
+        ],
+      );
 
+      // Cenário 1: Exemplo clássico na Placa A (100 placas)
       final report = BomReportDialog.calculateRequiredInputs(
-        selections: const [BomBuildSelection(product: placa, buildQuantity: 100)],
+        selections: const [BomBuildSelection(product: placaA, buildQuantity: 100)],
         allBomItems: service.currentBomItems,
         allProducts: service.currentProducts,
-        allSubstitutes: service.currentProductSubstitutes,
       );
 
       final r5 = report.firstWhere((r) => r.component.id == res5.id);
       final r1 = report.firstWhere((r) => r.component.id == res1.id);
 
-      // Exemplo exato do usuário:
-      // 1M 1% separa 600 principais (de 1500) -> sobram 900 como substituto no 1M 5%
+      // 1M 1% separa 600 principais (de 1500) -> sobram 900 como substituto na Placa A
       // 1M 5% tem 1000 principais + 900 substitutos = 1900 -> faltam exatamente 100!
       expect(r5.totalRequired, equals(2000));
       expect(r5.primaryStock, equals(1000));
@@ -2819,50 +2855,94 @@ void main() {
       expect(r5.usesSubstitutes, isTrue);
       expect(r5.substitutes.single.reservedAsPrimary, equals(600));
       expect(r5.substitutes.single.contributedStock, equals(900));
+      expect(r5.substitutes.single.allowedForParents, equals([placaA.name]));
 
       expect(r1.totalRequired, equals(600));
       expect(r1.primaryStock, equals(1500));
       expect(r1.missingQuantity, equals(0));
       expect(r1.isPrimaryInsufficient, isFalse);
-      expect(r1.lentToPrimaries.single.primaryName, equals('Resistor 1M 5%'));
       expect(r1.lentToPrimaries.single.quantity, equals(900));
 
-      // Cenário 2: Dois insumos principais em falta compartilhando o MESMO substituto (res1)
-      // NÃO podem contar os mesmos 900 sobrantes duas vezes!
-      await service.setProductBomItems(placa.id, [
-        (componentProductId: res5.id, quantityPerUnit: 20, notes: null),     // precisa 2000 (tem 1000 -> consome 900 de res1)
-        (componentProductId: res1.id, quantityPerUnit: 6, notes: null),      // precisa 600 (tem 1500 -> sobra 900)
-        (componentProductId: resExtra.id, quantityPerUnit: 5, notes: null),  // precisa 500 (tem 200 -> res1 já está esgotado!)
-      ]);
-      await service.setProductSubstitutes(resExtra.id, [res1.id]);
-
-      final report2 = BomReportDialog.calculateRequiredInputs(
-        selections: const [BomBuildSelection(product: placa, buildQuantity: 100)],
+      // Cenário 2: Relatório SOMENTE para Placa B (que NÃO autorizou substituto!)
+      // Precisa 1500 de 1M 5%, tem 1000 -> NÃO pode usar os 1500 de 1M 1%! Faltam 500!
+      final reportOnlyB = BomReportDialog.calculateRequiredInputs(
+        selections: const [BomBuildSelection(product: placaB, buildQuantity: 150)],
         allBomItems: service.currentBomItems,
         allProducts: service.currentProducts,
-        allSubstitutes: service.currentProductSubstitutes,
       );
-      final rExtra = report2.firstWhere((r) => r.component.id == resExtra.id);
+      final r5OnlyB = reportOnlyB.single;
+      expect(r5OnlyB.totalRequired, equals(1500));
+      expect(r5OnlyB.primaryStock, equals(1000));
+      expect(r5OnlyB.substituteStock, equals(0));
+      expect(r5OnlyB.currentStock, equals(1000));
+      expect(r5OnlyB.missingQuantity, equals(500));
+      expect(r5OnlyB.hasSubstitutesConfigured, isFalse);
+      expect(r5OnlyB.usesSubstitutes, isFalse);
+
+      // Cenário 3: Relatório COMBINADO (Placa A + Placa B)
+      // Placa B (sem substituto) precisa 1200 de 1M 5%; Placa A (com substituto 1M 1%) precisa 300 de 1M 5% (15 placas) + 90 de 1M 1%.
+      // Estoque de 1M 5% = 1000 -> vai TODO para Placa B (inflexível) -> Placa B ainda fica com falta de 200!
+      // Placa A usa 300 da sobra de 1M 1% (1500 - 90 = 1410) -> cobre Placa A, mas NÃO pode cobrir a falta de 200 da Placa B!
+      final reportCombined = BomReportDialog.calculateRequiredInputs(
+        selections: const [
+          BomBuildSelection(product: placaA, buildQuantity: 15),  // 300 de 1M 5% (aceita 1M 1%) + 90 de 1M 1%
+          BomBuildSelection(product: placaB, buildQuantity: 120), // 1200 de 1M 5% (NÃO aceita substituto)
+        ],
+        allBomItems: service.currentBomItems,
+        allProducts: service.currentProducts,
+      );
+      final r5Comb = reportCombined.firstWhere((r) => r.component.id == res5.id);
+      expect(r5Comb.totalRequired, equals(1500));
+      expect(r5Comb.primaryStock, equals(1000));
+      expect(r5Comb.usedFromSubstitutes, equals(300));
+      expect(r5Comb.substituteStock, equals(300));
+      expect(r5Comb.currentStock, equals(1300));
+      expect(r5Comb.missingQuantity, equals(200)); // falta exclusiva da Placa B!
+      expect(r5Comb.substitutes.single.allowedForParents, equals([placaA.name]));
+
+      // Cenário 4: Dois insumos em falta na mesma placa compartilhando o MESMO substituto (res1)
+      // NÃO podem contar os mesmos 900 sobrantes duas vezes!
+      await service.setProductBomItems(
+        placaA.id,
+        [
+          (componentProductId: res5.id, quantityPerUnit: 20, notes: null),    // precisa 2000 (tem 1000 -> consome 900 de res1)
+          (componentProductId: res1.id, quantityPerUnit: 6, notes: null),     // precisa 600 (tem 1500 -> sobra 900)
+          (componentProductId: resExtra.id, quantityPerUnit: 5, notes: null), // precisa 500 (tem 200 -> res1 já esgotado!)
+        ],
+        substitutesByComponentId: {
+          res5.id: [res1.id],
+          resExtra.id: [res1.id],
+        },
+      );
+
+      final reportNoDouble = BomReportDialog.calculateRequiredInputs(
+        selections: const [BomBuildSelection(product: placaA, buildQuantity: 100)],
+        allBomItems: service.currentBomItems,
+        allProducts: service.currentProducts,
+      );
+      final rExtra = reportNoDouble.firstWhere((r) => r.component.id == resExtra.id);
       expect(rExtra.primaryStock, equals(200));
       expect(rExtra.substituteStock, equals(0));
       expect(rExtra.currentStock, equals(200));
       expect(rExtra.missingQuantity, equals(300));
 
-      // Cenário 3: Substituto cobre 100% da falta (80 placas -> precisa 1600 de 5% e 480 de 1%)
-      // 1M 5% tem 1000 (< 1600), 1M 1% tem 1500 - 480 = 1020 sobrando -> cobre falta (missing = 0),
-      // mas CONTINUA sinalizando isPrimaryInsufficient e usesSubstitutes!
-      await service.setProductSubstitutes(resExtra.id, []);
-      await service.setProductBomItems(placa.id, [
-        (componentProductId: res5.id, quantityPerUnit: 20, notes: null),
-        (componentProductId: res1.id, quantityPerUnit: 6, notes: null),
-      ]);
-      final report3 = BomReportDialog.calculateRequiredInputs(
-        selections: const [BomBuildSelection(product: placa, buildQuantity: 80)],
+      // Cenário 5: Substituto cobre 100% da falta (80x Placa A -> precisa 1600 de 5% e 480 de 1%)
+      await service.setProductBomItems(
+        placaA.id,
+        [
+          (componentProductId: res5.id, quantityPerUnit: 20, notes: null),
+          (componentProductId: res1.id, quantityPerUnit: 6, notes: null),
+        ],
+        substitutesByComponentId: {
+          res5.id: [res1.id],
+        },
+      );
+      final reportCovered = BomReportDialog.calculateRequiredInputs(
+        selections: const [BomBuildSelection(product: placaA, buildQuantity: 80)],
         allBomItems: service.currentBomItems,
         allProducts: service.currentProducts,
-        allSubstitutes: service.currentProductSubstitutes,
       );
-      final r5Covered = report3.firstWhere((r) => r.component.id == res5.id);
+      final r5Covered = reportCovered.firstWhere((r) => r.component.id == res5.id);
       expect(r5Covered.totalRequired, equals(1600));
       expect(r5Covered.primaryStock, equals(1000));
       expect(r5Covered.substituteStock, equals(1020));
@@ -2871,8 +2951,6 @@ void main() {
       expect(r5Covered.missingQuantity, equals(0));
       expect(r5Covered.isPrimaryInsufficient, isTrue);
       expect(r5Covered.usesSubstitutes, isTrue);
-
-      await service.setProductSubstitutes(res5.id, []);
     });
   });
 }

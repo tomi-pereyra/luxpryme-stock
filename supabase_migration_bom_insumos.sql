@@ -18,11 +18,16 @@ CREATE TABLE IF NOT EXISTS public.product_bom_items (
     quantity_per_unit DOUBLE PRECISION NOT NULL DEFAULT 1,
     notes TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    substitute_product_ids TEXT[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     CONSTRAINT check_bom_qty_positive CHECK (quantity_per_unit > 0),
     CONSTRAINT check_bom_not_self CHECK (parent_product_id <> component_product_id),
     CONSTRAINT unique_parent_component UNIQUE (parent_product_id, component_product_id)
 );
+
+-- Garante a coluna em bancos que já possuíam product_bom_items antes da v2.0.0
+ALTER TABLE public.product_bom_items
+    ADD COLUMN IF NOT EXISTS substitute_product_ids TEXT[] NOT NULL DEFAULT '{}';
 
 CREATE INDEX IF NOT EXISTS idx_product_bom_items_parent_id
     ON public.product_bom_items (parent_product_id);

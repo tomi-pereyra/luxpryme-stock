@@ -226,6 +226,7 @@ CREATE TABLE IF NOT EXISTS public.product_bom_items (
     quantity_per_unit DOUBLE PRECISION NOT NULL DEFAULT 1,
     notes TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    substitute_product_ids TEXT[] NOT NULL DEFAULT '{}',
     created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
     CONSTRAINT check_bom_qty_positive CHECK (quantity_per_unit > 0),
     CONSTRAINT check_bom_not_self CHECK (parent_product_id <> component_product_id),
