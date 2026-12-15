@@ -101,11 +101,18 @@ class BomRequiredComponent {
     this.positionNotes = const [],
   }) : primaryStock = primaryStock ?? currentStock;
 
+  /// Quanto falta considerando principal + substitutos.
   bool get isMissing => missingQuantity > 0;
+  /// Quanto falta considerando APENAS o insumo principal (sem substitutos).
+  double get primaryMissingQuantity => totalRequired > primaryStock
+      ? ((totalRequired - primaryStock) * 1000).roundToDouble() / 1000
+      : 0.0;
   /// Verdadeiro quando o estoque do insumo principal sozinho NÃO cobre o necessário.
-  bool get isPrimaryInsufficient => totalRequired > primaryStock;
+  bool get isPrimaryMissing => primaryMissingQuantity > 0;
+  /// Alias de compatibilidade: verdadeiro quando o principal sozinho não basta.
+  bool get isPrimaryInsufficient => isPrimaryMissing;
   /// Verdadeiro quando está recorrendo a substitutos para suprir falta do principal.
-  bool get usesSubstitutes => isPrimaryInsufficient && usedFromSubstitutes > 0;
+  bool get usesSubstitutes => isPrimaryMissing && usedFromSubstitutes > 0;
   bool get hasSubstitutesConfigured => substitutes.isNotEmpty;
   bool get hasPositionNotes => positionNotes.isNotEmpty;
 
@@ -629,9 +636,11 @@ class BomReportDialog extends StatefulWidget {
     required BomReportFieldOptions options,
   }) {
     final multipleParents = selections.length > 1;
+    final hasAnySubstitutes =
+        options.showSubstitutes && requiredInputs.any((r) => r.hasSubstitutesConfigured);
     final col2Parts = <String>['Insumo'];
     if (options.showUsedIn) col2Parts.add('Onde é usado');
-    if (options.showSubstitutes) col2Parts.add('Substitutos');
+    if (hasAnySubstitutes) col2Parts.add('Substitutos');
     final col2Header = col2Parts.join(' / ');
 
     final headers = <String>[];
@@ -646,25 +655,24 @@ class BomReportDialog extends StatefulWidget {
     }
 
     if (options.showInternalCode) {
-      addCol('Cód. Int.', const pw.FixedColumnWidth(54), pw.Alignment.centerLeft);
+      addCol('Cód. Int.', const pw.FixedColumnWidth(50), pw.Alignment.centerLeft);
     }
-    addCol(col2Header, const pw.FlexColumnWidth(4.2), pw.Alignment.centerLeft);
+    addCol(col2Header, const pw.FlexColumnWidth(4.0), pw.Alignment.centerLeft);
     if (options.showPositionNotes) {
-      addCol('Obs. / Posição', const pw.FlexColumnWidth(1.6), pw.Alignment.centerLeft);
+      addCol('Obs. / Posição', const pw.FlexColumnWidth(1.5), pw.Alignment.centerLeft);
     }
     if (options.showLocation) {
-      addCol('Localização', const pw.FlexColumnWidth(1.4), pw.Alignment.centerLeft);
+      addCol('Localização', const pw.FlexColumnWidth(1.3), pw.Alignment.centerLeft);
     }
-    addCol('Necessário', const pw.FixedColumnWidth(60), pw.Alignment.centerRight);
+    addCol('Necessário', const pw.FixedColumnWidth(56), pw.Alignment.centerRight);
     if (options.showStock) {
-      addCol(
-        options.showSubstitutes ? 'Estoque (Princ.+Subst.)' : 'Estoque',
-        const pw.FixedColumnWidth(82),
-        pw.Alignment.centerRight,
-      );
+      addCol('Estoque', const pw.FixedColumnWidth(62), pw.Alignment.centerRight);
     }
     if (options.showStatus) {
-      addCol('Falta / Status', const pw.FixedColumnWidth(70), pw.Alignment.centerRight);
+      addCol('Falta / Status', const pw.FixedColumnWidth(66), pw.Alignment.centerRight);
+    }
+    if (hasAnySubstitutes) {
+      addCol('Com Substituto', const pw.FixedColumnWidth(84), pw.Alignment.centerRight);
     }
 
     final rows = requiredInputs.map((r) {
@@ -679,7 +687,7 @@ class BomReportDialog extends StatefulWidget {
         details.write('\nUsado em: $usageSummary');
       }
 
-      if (options.showSubstitutes) {
+      if (hasAnySubstitutes) {
         if (r.hasSubstitutesConfigured) {
           final subsSummary = r.substitutes.map((s) {
             final resNote = s.reservedAsPrimary > 0
@@ -703,19 +711,29 @@ class BomReportDialog extends StatefulWidget {
       final posText = r.formattedPositionNotes(includeParentName: multipleParents);
       final locText = (r.component.location ?? '').trim();
 
-      final stockCell = (options.showSubstitutes && r.hasSubstitutesConfigured)
-          ? '${ProductModel.formatQuantity(r.currentStock, useThousandSeparator: true)} $u\n(Princ: ${ProductModel.formatQuantity(r.primaryStock, useThousandSeparator: true)} + Subst: ${ProductModel.formatQuantity(r.substituteStock, useThousandSeparator: true)})'
-          : '${ProductModel.formatQuantity(r.currentStock, useThousandSeparator: true)} $u';
+      // Estoque e Falta principais (somente o insumo principal, sem misturar substitutos)
+      final stockCell =
+          '${ProductModel.formatQuantity(r.primaryStock, useThousandSeparator: true)} $u';
+      final statusCell = r.isPrimaryMissing
+          ? 'Falta: ${ProductModel.formatQuantity(r.primaryMissingQuantity, useThousandSeparator: true)} $u'
+          : 'OK';
 
-      final String statusCell;
-      if (r.isMissing) {
-        statusCell = (options.showSubstitutes && r.usesSubstitutes)
-            ? 'Falta: ${ProductModel.formatQuantity(r.missingQuantity, useThousandSeparator: true)} $u\n[USA SUBST.]'
-            : 'Falta: ${ProductModel.formatQuantity(r.missingQuantity, useThousandSeparator: true)} $u';
-      } else if (options.showSubstitutes && r.usesSubstitutes) {
-        statusCell = 'OK c/ Subst.\n[PRINC. INSUF.]';
+      // Coluna separada com o resultado considerando substitutos autorizados
+      final String subCell;
+      if (!r.hasSubstitutesConfigured) {
+        subCell = '-';
       } else {
-        statusCell = 'OK';
+        final fmtTot = ProductModel.formatQuantity(r.currentStock, useThousandSeparator: true);
+        final fmtAdd = ProductModel.formatQuantity(r.substituteStock, useThousandSeparator: true);
+        if (r.isMissing) {
+          final fmtMiss =
+              ProductModel.formatQuantity(r.missingQuantity, useThousandSeparator: true);
+          subCell = 'Est: $fmtTot $u (+$fmtAdd)\nFalta: $fmtMiss $u';
+        } else if (r.usesSubstitutes) {
+          subCell = 'Est: $fmtTot $u (+$fmtAdd)\nOK c/ Subst.';
+        } else {
+          subCell = 'Est: $fmtTot $u (+$fmtAdd)';
+        }
       }
 
       final row = <String>[];
@@ -735,6 +753,9 @@ class BomReportDialog extends StatefulWidget {
       }
       if (options.showStatus) {
         row.add(sanitizePdfText(statusCell));
+      }
+      if (hasAnySubstitutes) {
+        row.add(sanitizePdfText(subCell));
       }
       return row;
     }).toList();
@@ -875,7 +896,10 @@ class _BomReportDialogState extends State<BomReportDialog>
   }) async {
     final doc = pw.Document();
     final nowStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
-    final missingCount = requiredInputs.where((r) => r.isMissing).length;
+    final primaryMissingCount = requiredInputs.where((r) => r.isPrimaryMissing).length;
+    final missingWithSubCount = requiredInputs.where((r) => r.isMissing).length;
+    final hasAnySubstitutes =
+        _showSubstitutes && requiredInputs.any((r) => r.hasSubstitutesConfigured);
     final tableData = BomReportDialog.buildReportTableData(
       selections: selections,
       requiredInputs: requiredInputs,
@@ -918,7 +942,8 @@ class _BomReportDialogState extends State<BomReportDialog>
             pw.SizedBox(height: 2),
             pw.Text(
               _sanitizePdfText(
-                'Itens a montar: ${selections.length}  |  Insumos listados: ${requiredInputs.length}  |  Em falta: $missingCount'
+                'Itens a montar: ${selections.length}  |  Insumos listados: ${requiredInputs.length}  |  Em falta (principal): $primaryMissingCount'
+                '${hasAnySubstitutes ? "  |  Em falta c/ subst.: $missingWithSubCount" : ""}'
                 '${_recursiveSubAssemblies ? "  |  Explosão multi-nível ativa" : ""}',
               ),
               style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
@@ -1109,15 +1134,14 @@ class _BomReportDialogState extends State<BomReportDialog>
       if (_showPositionNotes) 'Obs_Posicao',
       if (_showLocation) 'Localizacao',
       'Qtd_Necessaria',
-      if (_showStock && _showSubstitutes) ...[
-        'Estoque_Principal',
+      if (_showStock) 'Estoque_Principal',
+      if (_showStatus) 'Falta_Principal',
+      if (_showSubstitutes) ...[
         'Estoque_Substitutos',
-        'Estoque_Total_Disponivel',
-      ] else if (_showStock)
-        'Estoque_Disponivel',
-      if (_showStatus) 'Falta',
-      if (_showStatus && _showSubstitutes) 'Principal_Insuficiente',
-      if (_showSubstitutes) 'Substitutos',
+        'Estoque_Com_Substituto',
+        'Falta_Com_Substituto',
+        'Substitutos',
+      ],
       if (_showUsedIn) 'Utilizado_Em',
     ];
     buffer.writeln(csvHeaders.join(';'));
@@ -1140,22 +1164,20 @@ class _BomReportDialogState extends State<BomReportDialog>
             return '${s.substitute.name.replaceAll(";", ",")}$pNote (+${ProductModel.formatQuantity(s.contributedStock)} $u)';
           })
           .join(' | ');
-      final flagPrinc = r.isPrimaryInsufficient ? 'SIM' : 'NAO';
       final csvCols = <String>[
         if (_showInternalCode) code,
         name,
         if (_showPositionNotes) posNotes,
         if (_showLocation) loc,
         '${ProductModel.formatQuantity(r.totalRequired)} $u',
-        if (_showStock && _showSubstitutes) ...[
-          '${ProductModel.formatQuantity(r.primaryStock)} $u',
-          '${ProductModel.formatQuantity(r.substituteStock)} $u',
-          '${ProductModel.formatQuantity(r.currentStock)} $u',
-        ] else if (_showStock)
-          '${ProductModel.formatQuantity(r.currentStock)} $u',
-        if (_showStatus) '${ProductModel.formatQuantity(r.missingQuantity)} $u',
-        if (_showStatus && _showSubstitutes) flagPrinc,
-        if (_showSubstitutes) subsText,
+        if (_showStock) '${ProductModel.formatQuantity(r.primaryStock)} $u',
+        if (_showStatus) '${ProductModel.formatQuantity(r.primaryMissingQuantity)} $u',
+        if (_showSubstitutes) ...[
+          r.hasSubstitutesConfigured ? '${ProductModel.formatQuantity(r.substituteStock)} $u' : '-',
+          r.hasSubstitutesConfigured ? '${ProductModel.formatQuantity(r.currentStock)} $u' : '-',
+          r.hasSubstitutesConfigured ? '${ProductModel.formatQuantity(r.missingQuantity)} $u' : '-',
+          subsText,
+        ],
         if (_showUsedIn) usages,
       ];
       buffer.writeln(csvCols.join(';'));
@@ -1225,12 +1247,14 @@ class _BomReportDialogState extends State<BomReportDialog>
               allProducts: allProducts,
               recursiveSubAssemblies: _recursiveSubAssemblies,
             );
-            final missingTotalCount = allRequired.where((r) => r.isMissing).length;
-            final usingSubstitutesCount = allRequired.where((r) => r.usesSubstitutes).length;
+            final primaryMissingCount = allRequired.where((r) => r.isPrimaryMissing).length;
+            final missingWithSubCount = allRequired.where((r) => r.isMissing).length;
+            final coveredBySubCount =
+                allRequired.where((r) => r.isPrimaryMissing && !r.isMissing).length;
             final sufficientTotalCount =
-                allRequired.where((r) => !r.isMissing && !r.usesSubstitutes).length;
+                allRequired.where((r) => !r.isPrimaryMissing).length;
             final visibleRequired = _onlyMissingInputs
-                ? allRequired.where((r) => r.isMissing).toList()
+                ? allRequired.where((r) => r.isPrimaryMissing).toList()
                 : allRequired;
 
             final groupCandidateIds = widget.groupPreset?.allGroupProductIds ?? const <String>{};
@@ -1660,7 +1684,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                             : const Color(0xFFD97706),
                                       ),
                                       label: Text(
-                                        'Apenas em falta ($missingTotalCount)',
+                                        'Apenas em falta ($primaryMissingCount)',
                                         style: GoogleFonts.inter(
                                             fontSize: 11.5, fontWeight: FontWeight.w600),
                                       ),
@@ -1754,18 +1778,24 @@ class _BomReportDialogState extends State<BomReportDialog>
                                         bg: AppColors.primaryContainer.withValues(alpha: 0.6),
                                       ),
                                       _buildSummaryChip(
-                                        label: 'Em falta: $missingTotalCount',
+                                        label: 'Falta no principal: $primaryMissingCount',
                                         color: AppColors.stockZero,
                                         bg: const Color(0xFFFEE2E2),
                                       ),
-                                      if (usingSubstitutesCount > 0)
+                                      if (coveredBySubCount > 0)
                                         _buildSummaryChip(
-                                          label: 'Usando substituto: $usingSubstitutesCount',
+                                          label: 'Cobertos c/ substituto: $coveredBySubCount',
                                           color: const Color(0xFFB45309),
                                           bg: const Color(0xFFFEF3C7),
                                         ),
+                                      if (missingWithSubCount != primaryMissingCount)
+                                        _buildSummaryChip(
+                                          label: 'Falta mesmo c/ subst.: $missingWithSubCount',
+                                          color: const Color(0xFF991B1B),
+                                          bg: const Color(0xFFFECACA),
+                                        ),
                                       _buildSummaryChip(
-                                        label: 'Suficientes no principal: $sufficientTotalCount',
+                                        label: 'Principal OK: $sufficientTotalCount',
                                         color: AppColors.stockNormal,
                                         bg: const Color(0xFFDCFCE7),
                                       ),
@@ -2110,66 +2140,17 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                   color: AppColors.textPrimary,
                                                                 ),
                                                               ),
-                                                              if (_showStock) ...[
+                                                              if (_showStock)
                                                                 Text(
-                                                                  'Estoque: ${ProductModel.formatQuantity(r.currentStock, useThousandSeparator: true)} $u',
+                                                                  'Estoque (Princ.): ${ProductModel.formatQuantity(r.primaryStock, useThousandSeparator: true)} $u',
                                                                   style: GoogleFonts.inter(
                                                                     fontSize: 11.5,
-                                                                    fontWeight: (_showSubstitutes &&
-                                                                            r.hasSubstitutesConfigured)
-                                                                        ? FontWeight.w700
-                                                                        : FontWeight.w500,
-                                                                    color: (_showSubstitutes &&
-                                                                            r.hasSubstitutesConfigured)
-                                                                        ? AppColors.primaryDark
-                                                                        : AppColors.textSecondary,
+                                                                    fontWeight: FontWeight.w600,
+                                                                    color: AppColors.textSecondary,
                                                                   ),
                                                                 ),
-                                                                if (_showSubstitutes &&
-                                                                    r.hasSubstitutesConfigured)
-                                                                  Text(
-                                                                    'Princ.: ${ProductModel.formatQuantity(r.primaryStock, useThousandSeparator: true)} + Subst.: ${ProductModel.formatQuantity(r.substituteStock, useThousandSeparator: true)} $u',
-                                                                    style: GoogleFonts.inter(
-                                                                      fontSize: 10,
-                                                                      fontWeight: FontWeight.w600,
-                                                                      color:
-                                                                          const Color(0xFF6D28D9),
-                                                                    ),
-                                                                  ),
-                                                              ],
                                                               if (_showStatus) ...[
-                                                                if (_showSubstitutes &&
-                                                                    r.usesSubstitutes)
-                                                                  Container(
-                                                                    margin: const EdgeInsets.only(
-                                                                        top: 2),
-                                                                    padding:
-                                                                        const EdgeInsets.symmetric(
-                                                                            horizontal: 6,
-                                                                            vertical: 1.5),
-                                                                    decoration: BoxDecoration(
-                                                                      color:
-                                                                          const Color(0xFFFEF3C7),
-                                                                      borderRadius:
-                                                                          BorderRadius.circular(4),
-                                                                      border: Border.all(
-                                                                        color:
-                                                                            const Color(0xFFF59E0B)
-                                                                                .withValues(
-                                                                                    alpha: 0.6),
-                                                                      ),
-                                                                    ),
-                                                                    child: Text(
-                                                                      'Principal insuf. — usa substituto',
-                                                                      style: GoogleFonts.inter(
-                                                                        fontSize: 10,
-                                                                        fontWeight: FontWeight.w800,
-                                                                        color:
-                                                                            const Color(0xFFB45309),
-                                                                      ),
-                                                                    ),
-                                                                  ),
-                                                                if (r.isMissing)
+                                                                if (r.isPrimaryMissing)
                                                                   Container(
                                                                     margin: const EdgeInsets.only(
                                                                         top: 2),
@@ -2184,7 +2165,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                           BorderRadius.circular(4),
                                                                     ),
                                                                     child: Text(
-                                                                      'Falta: ${ProductModel.formatQuantity(r.missingQuantity, useThousandSeparator: true)} $u',
+                                                                      'Falta (Princ.): ${ProductModel.formatQuantity(r.primaryMissingQuantity, useThousandSeparator: true)} $u',
                                                                       style: GoogleFonts.inter(
                                                                         fontSize: 10.5,
                                                                         fontWeight: FontWeight.w800,
@@ -2192,10 +2173,9 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                       ),
                                                                     ),
                                                                   )
-                                                                else if (!(_showSubstitutes &&
-                                                                    r.usesSubstitutes))
+                                                                else
                                                                   Text(
-                                                                    'Estoque OK',
+                                                                    'Principal OK',
                                                                     style: GoogleFonts.inter(
                                                                       fontSize: 10.5,
                                                                       fontWeight: FontWeight.w700,
@@ -2203,6 +2183,71 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                     ),
                                                                   ),
                                                               ],
+                                                              if (_showSubstitutes &&
+                                                                  r.hasSubstitutesConfigured)
+                                                                Container(
+                                                                  margin:
+                                                                      const EdgeInsets.only(top: 4),
+                                                                  padding:
+                                                                      const EdgeInsets.symmetric(
+                                                                          horizontal: 7,
+                                                                          vertical: 3),
+                                                                  decoration: BoxDecoration(
+                                                                    color: r.usesSubstitutes
+                                                                        ? const Color(0xFFFEF3C7)
+                                                                        : const Color(0xFFF5F3FF),
+                                                                    borderRadius:
+                                                                        BorderRadius.circular(5),
+                                                                    border: Border.all(
+                                                                      color: r.usesSubstitutes
+                                                                          ? const Color(0xFFF59E0B)
+                                                                              .withValues(
+                                                                                  alpha: 0.6)
+                                                                          : const Color(0xFFDDD6FE),
+                                                                    ),
+                                                                  ),
+                                                                  child: Column(
+                                                                    crossAxisAlignment:
+                                                                        CrossAxisAlignment.end,
+                                                                    children: [
+                                                                      Text(
+                                                                        'Com substituto: ${ProductModel.formatQuantity(r.currentStock, useThousandSeparator: true)} $u (+${ProductModel.formatQuantity(r.substituteStock, useThousandSeparator: true)})',
+                                                                        style: GoogleFonts.inter(
+                                                                          fontSize: 10,
+                                                                          fontWeight:
+                                                                              FontWeight.w700,
+                                                                          color: r.usesSubstitutes
+                                                                              ? const Color(
+                                                                                  0xFF92400E)
+                                                                              : const Color(
+                                                                                  0xFF5B21B6),
+                                                                        ),
+                                                                      ),
+                                                                      if (r.isMissing)
+                                                                        Text(
+                                                                          'Falta c/ subst.: ${ProductModel.formatQuantity(r.missingQuantity, useThousandSeparator: true)} $u',
+                                                                          style: GoogleFonts.inter(
+                                                                            fontSize: 10,
+                                                                            fontWeight:
+                                                                                FontWeight.w800,
+                                                                            color:
+                                                                                AppColors.stockZero,
+                                                                          ),
+                                                                        )
+                                                                      else if (r.usesSubstitutes)
+                                                                        Text(
+                                                                          'OK c/ substituto',
+                                                                          style: GoogleFonts.inter(
+                                                                            fontSize: 10,
+                                                                            fontWeight:
+                                                                                FontWeight.w800,
+                                                                            color: const Color(
+                                                                                0xFF047857),
+                                                                          ),
+                                                                        ),
+                                                                    ],
+                                                                  ),
+                                                                ),
                                                             ],
                                                           ),
                                                         ],

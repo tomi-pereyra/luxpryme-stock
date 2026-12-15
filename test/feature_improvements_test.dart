@@ -2889,6 +2889,8 @@ void main() {
       // 1M 5% tem 1000 principais + 900 substitutos = 1900 -> faltam exatamente 100!
       expect(r5.totalRequired, equals(2000));
       expect(r5.primaryStock, equals(1000));
+      expect(r5.primaryMissingQuantity, equals(1000));
+      expect(r5.isPrimaryMissing, isTrue);
       expect(r5.substituteStock, equals(900));
       expect(r5.currentStock, equals(1900));
       expect(r5.usedFromSubstitutes, equals(900));
@@ -2898,6 +2900,43 @@ void main() {
       expect(r5.substitutes.single.reservedAsPrimary, equals(600));
       expect(r5.substitutes.single.contributedStock, equals(900));
       expect(r5.substitutes.single.allowedForParents, equals([placaA.name]));
+
+      // Verifica tabela do relatório: Estoque e Falta são EXCLUSIVAMENTE do insumo principal,
+      // e as quantidades com substituto ficam na coluna separada "Com Substituto"
+      final subTable = BomReportDialog.buildReportTableData(
+        selections: const [BomBuildSelection(product: placaA, buildQuantity: 100)],
+        requiredInputs: report,
+        options: const BomReportFieldOptions(showPositionNotes: false),
+      );
+      expect(
+        subTable.headers,
+        equals([
+          'Cód. Int.',
+          'Insumo / Onde é usado / Substitutos',
+          'Necessário',
+          'Estoque',
+          'Falta / Status',
+          'Com Substituto',
+        ]),
+      );
+      final r5RowIdx = report.indexWhere((r) => r.component.id == res5.id);
+      final r5Row = subTable.rows[r5RowIdx];
+      expect(r5Row[3], equals('1.000 un'));           // Somente principal!
+      expect(r5Row[4], equals('Falta: 1.000 un'));    // Falta somente do principal!
+      expect(r5Row[5], equals('Est: 1.900 un (+900)\nFalta: 100 un')); // Campo separado com substituto!
+
+      // Sem a opção Substitutos: coluna "Com Substituto" não aparece
+      final noSubTable = BomReportDialog.buildReportTableData(
+        selections: const [BomBuildSelection(product: placaA, buildQuantity: 100)],
+        requiredInputs: report,
+        options: const BomReportFieldOptions(
+          showPositionNotes: false,
+          showSubstitutes: false,
+        ),
+      );
+      expect(noSubTable.headers, isNot(contains('Com Substituto')));
+      expect(noSubTable.rows[r5RowIdx][3], equals('1.000 un'));
+      expect(noSubTable.rows[r5RowIdx][4], equals('Falta: 1.000 un'));
 
       expect(r1.totalRequired, equals(600));
       expect(r1.primaryStock, equals(1500));
