@@ -2685,11 +2685,17 @@ void main() {
         products: service.currentProducts,
       );
 
-      // Pos 1 (PCI Virgem): 1ª posição em grupo multi-estágio -> não pré-selecionada automaticamente
-      // Pos 2 (Placa Só SMD): marcada FORA do relatório -> ignorada (excludedLinksCount == 1)
-      // Pos 3 (Placa Pronta): herda 40 un da Pos 2 (mesmo Pos 2 estando fora e Pos 3 tendo 0 em estoque!)
-      // Pos 4 (Placa Embalada): Pos 3 tem 0 un -> não pré-selecionada, mas disponível em allGroupProductIds
-      expect(preset.autoSelectedQuantities, equals({placaPronta.id: 40.0}));
+      // Pos 1 (PCI Virgem): 1ª posição em grupo multi-estágio -> ponto de partida do fluxo
+      // Pos 2 (Placa Só SMD): marcada FORA do relatório (40 un) -> não monta agora, passa 40 adiante
+      // Pos 3 (Placa Pronta, 0 un): monta 40 un vindas da Pos 2 (mesmo Pos 2 estando fora!)
+      // Pos 4 (Placa Embalada, 0 un): fluxo linear! Recebe as 40 un que serão montadas na Pos 3!
+      expect(
+        preset.autoSelectedQuantities,
+        equals({
+          placaPronta.id: 40.0,
+          placaEmbalada.id: 40.0,
+        }),
+      );
       expect(
         preset.allGroupProductIds,
         containsAll([pciVirgem.id, placaPronta.id, placaEmbalada.id]),
@@ -2697,6 +2703,7 @@ void main() {
       expect(preset.allGroupProductIds, isNot(contains(placaSmd.id)));
       expect(preset.excludedLinksCount, equals(1));
       expect(preset.quantityOriginHints[placaPronta.id]?.first, contains('3º ← 2º'));
+      expect(preset.quantityOriginHints[placaEmbalada.id]?.first, contains('4º ← 3º'));
 
       // Cálculo de necessidade automático: 40x Placa Pronta * 5 LEDs = 200 necessários; estoque 120 -> falta 80
       final reqAuto = BomReportDialog.calculateRequiredInputs(
@@ -2714,7 +2721,16 @@ void main() {
       expect(reqAuto.single.currentStock, equals(120));
       expect(reqAuto.single.missingQuantity, equals(80));
 
-      // Se desmarcar "Fora do relatório" na Pos 2, Pos 2 também herda 100 un da Pos 1 (PCI Virgem)
+      // Se desmarcar "Fora do relatório" na Pos 2 (40 un) e marcar Pos 1 (100 un) fora:
+      // Fluxo linear cumulativo:
+      // Pos 1 (100 un, fora) -> Pos 2 (40 un, incl.) monta 100 -> Pos 3 (0 un, incl.) monta 100 + 40 = 140
+      // -> Pos 4 (0 un, incl.) monta 140 + 0 = 140!
+      final linkPci = linksBefore.firstWhere((l) => l.productId == pciVirgem.id);
+      await service.setGroupItemExcludeFromNeedReport(
+        groupId: grp.id,
+        linkId: linkPci.id,
+        exclude: true,
+      );
       await service.setGroupItemExcludeFromNeedReport(
         groupId: grp.id,
         linkId: linkSmd.id,
@@ -2725,8 +2741,34 @@ void main() {
         groupItems: service.currentProductGroupItems,
         products: service.currentProducts,
       );
-      expect(presetAll.autoSelectedQuantities[placaSmd.id], equals(100.0)); // Pos 2 <- Pos 1 (100)
-      expect(presetAll.autoSelectedQuantities[placaPronta.id], equals(40.0)); // Pos 3 <- Pos 2 (40)
+      expect(presetAll.autoSelectedQuantities[placaSmd.id], equals(100.0));      // Pos 2 <- Pos 1 (100)
+      expect(presetAll.autoSelectedQuantities[placaPronta.id], equals(140.0));   // Pos 3 <- Pos 2 (100 + 40)
+      expect(presetAll.autoSelectedQuantities[placaEmbalada.id], equals(140.0)); // Pos 4 <- Pos 3 (140 + 0)
+      expect(presetAll.quantityOriginHints[placaPronta.id]?.first, contains('100 + 40 = 140'));
+
+      // Exemplo exato do usuário (100 na Pos 1 [fora], 0 na Pos 2 [incl.], 0 na Pos 3 [incl.]) -> 100 e 100
+      final presetZeroMid = BomReportDialog.buildGroupPreset(
+        groups: [grp],
+        groupItems: service.currentProductGroupItems,
+        products: service.currentProducts
+            .map((p) => p.id == placaSmd.id ? p.copyWith(quantity: 0) : p)
+            .toList(),
+      );
+      expect(presetZeroMid.autoSelectedQuantities[placaSmd.id], equals(100.0));
+      expect(presetZeroMid.autoSelectedQuantities[placaPronta.id], equals(100.0));
+      expect(presetZeroMid.autoSelectedQuantities[placaEmbalada.id], equals(100.0));
+
+      // Exemplo exato do usuário (100 na Pos 1 [fora], 50 na Pos 2 [incl.], 0 na Pos 3 [incl.]) -> 100 e 150
+      final presetFiftyMid = BomReportDialog.buildGroupPreset(
+        groups: [grp],
+        groupItems: service.currentProductGroupItems,
+        products: service.currentProducts
+            .map((p) => p.id == placaSmd.id ? p.copyWith(quantity: 50) : p)
+            .toList(),
+      );
+      expect(presetFiftyMid.autoSelectedQuantities[placaSmd.id], equals(100.0));
+      expect(presetFiftyMid.autoSelectedQuantities[placaPronta.id], equals(150.0));
+      expect(presetFiftyMid.autoSelectedQuantities[placaEmbalada.id], equals(150.0));
 
       // Usuário seleciona manualmente item sem saldo anterior (Placa Embalada) com qtd 15 -> +150 LEDs
       final reqWithManualZero = BomReportDialog.calculateRequiredInputs(

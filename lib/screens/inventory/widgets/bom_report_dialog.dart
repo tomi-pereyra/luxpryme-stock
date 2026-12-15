@@ -176,21 +176,24 @@ class BomReportDialog extends StatefulWidget {
     );
   }
 
-  /// Monta a pré-seleção automática para o Relatório de Necessidade a partir de [groups].
-  /// - Respeita rigorosamente a ordem (`sortOrder`) das posições dentro de cada grupo
-  ///   (posição 1 = topo, posição N = final).
-  /// - Para cada item a partir da 2ª posição (`idx >= 1`) que NÃO esteja marcado como
-  ///   `excludeFromNeedReport`, pega automaticamente a quantidade em estoque da
-  ///   **posição anterior** (`idx - 1`), mesmo que a posição anterior esteja marcada
-  ///   como "Fora dos relatórios de necessidade".
-  /// - Para a 1ª posição (`idx == 0`): em grupos com 2+ itens, ela é a origem inicial
-  ///   (não há posição anterior), ficando disponível na lista para marcação manual;
-  ///   em grupos com apenas 1 item, usa o próprio saldo como fallback.
+  /// Monta a pré-seleção automática para o Relatório de Necessidade a partir de [groups]
+  /// seguindo o fluxo linear cumulativo dos estágios (posição 1 = topo -> posição N = final):
+  /// - Posição 1 (`idx == 0`) é a matéria-prima / ponto de partida do fluxo (`available = stock[0]`).
+  /// - Cada estágio seguinte (`idx >= 1`) INCLUÍDO no relatório monta tudo o que vem
+  ///   disponível do estágio anterior (`buildQty = available`) e disponibiliza
+  ///   `available + stock[idx]` para o próximo estágio.
+  ///   Ex.: Pos 1 = 100 (fora), Pos 2 = 0 (incl.), Pos 3 = 0 (incl.) -> Pos 2 = 100, Pos 3 = 100.
+  ///   Ex.: Pos 1 = 100 (fora), Pos 2 = 50 (incl.), Pos 3 = 0 (incl.) -> Pos 2 = 100, Pos 3 = 150.
+  /// - Se um estágio intermediário estiver marcado como `excludeFromNeedReport` ("Fora dos
+  ///   relatórios"), ele não será montado agora, então passa adiante apenas seu saldo atual (`stock[idx]`).
+  /// - Em grupos com apenas 1 item, usa o próprio saldo como fallback.
   static GroupNeedReportPreset buildGroupPreset({
     required List<ProductGroupModel> groups,
     required List<ProductGroupItemModel> groupItems,
     required List<ProductModel> products,
   }) {
+    double round3(double v) => (v * 1000).roundToDouble() / 1000;
+
     final groupById = {for (final g in groups) g.id: g};
     final productById = {for (final p in products) p.id: p};
 
@@ -226,13 +229,22 @@ class BomReportDialog extends StatefulWidget {
         }
       }
 
+      double availableAfterPrev = 0.0;
+      double prevBuiltQty = 0.0;
+      double prevOwnStock = 0.0;
+
       for (int idx = 0; idx < ordered.length; idx++) {
         final current = ordered[idx];
         final link = current.link;
         final prod = current.product;
+        final currentStock = round3(link.effectiveQuantityFor(prod));
 
         if (link.excludeFromNeedReport) {
           excludedCount++;
+          // Estágio fora do relatório não será montado agora: fornece apenas o próprio saldo atual
+          availableAfterPrev = currentStock;
+          prevBuiltQty = 0.0;
+          prevOwnStock = currentStock;
           continue;
         }
 
@@ -246,29 +258,46 @@ class BomReportDialog extends StatefulWidget {
         String? originLabel;
         String transitionKey;
 
-        if (idx > 0) {
-          // Pega a quantidade em estoque da posição imediatamente anterior (idx - 1),
-          // mesmo que a posição anterior esteja marcada para ficar fora do relatório.
-          final prev = ordered[idx - 1];
-          inheritedQty = prev.link.effectiveQuantityFor(prev.product);
-          transitionKey = '${prev.link.uniqueLinkKey}->${link.uniqueLinkKey}';
-          final fmtPrev = ProductModel.formatQuantity(inheritedQty, useThousandSeparator: true);
-          originLabel =
-              '${group.name}: ${idx + 1}º ← $idxº ($fmtPrev ${prev.product.unitSymbol})';
-        } else if (ordered.length == 1) {
-          // Grupo com apenas 1 item (sem estágio anterior): usa saldo próprio
-          inheritedQty = link.effectiveQuantityFor(prod);
-          transitionKey = 'single::${link.uniqueLinkKey}';
-          final fmtSelf = ProductModel.formatQuantity(inheritedQty, useThousandSeparator: true);
-          originLabel = '${group.name}: 1º ($fmtSelf ${prod.unitSymbol})';
+        if (idx == 0) {
+          if (ordered.length == 1) {
+            // Grupo com apenas 1 item (sem estágio anterior): usa saldo próprio
+            inheritedQty = currentStock;
+            transitionKey = 'single::${group.id}::${link.uniqueLinkKey}';
+            final fmtSelf =
+                ProductModel.formatQuantity(inheritedQty, useThousandSeparator: true);
+            originLabel = '${group.name}: 1º ($fmtSelf ${prod.unitSymbol})';
+          } else {
+            // 1ª posição em grupo com múltiplos estágios: ponto de partida do fluxo linear
+            availableAfterPrev = currentStock;
+            prevBuiltQty = 0.0;
+            prevOwnStock = currentStock;
+            continue;
+          }
         } else {
-          // 1ª posição em grupo com múltiplos estágios: não há posição anterior
-          continue;
+          final prev = ordered[idx - 1];
+          inheritedQty = round3(availableAfterPrev);
+          transitionKey = '${group.id}::${prev.link.uniqueLinkKey}->${link.uniqueLinkKey}';
+          final u = prev.product.unitSymbol;
+          final fmtTotal = ProductModel.formatQuantity(inheritedQty, useThousandSeparator: true);
+          if (prevBuiltQty > 0 && prevOwnStock > 0) {
+            final fmtBuilt =
+                ProductModel.formatQuantity(prevBuiltQty, useThousandSeparator: true);
+            final fmtOwn = ProductModel.formatQuantity(prevOwnStock, useThousandSeparator: true);
+            originLabel =
+                '${group.name}: ${idx + 1}º ← $idxº ($fmtBuilt + $fmtOwn = $fmtTotal $u)';
+          } else {
+            originLabel = '${group.name}: ${idx + 1}º ← $idxº ($fmtTotal $u)';
+          }
+
+          // Atualiza o fluxo linear para o próximo estágio (o que foi montado aqui + saldo já existente aqui)
+          prevBuiltQty = inheritedQty;
+          prevOwnStock = currentStock;
+          availableAfterPrev = round3(inheritedQty + currentStock);
         }
 
         if (inheritedQty > 0 && seenTransitions.add(transitionKey)) {
           final acc = autoSelected[prod.id] ?? 0.0;
-          autoSelected[prod.id] = ((acc + inheritedQty) * 1000).roundToDouble() / 1000;
+          autoSelected[prod.id] = round3(acc + inheritedQty);
           final hints = originHints[prod.id] ??= [];
           if (!hints.contains(originLabel)) {
             hints.add(originLabel);
@@ -1292,7 +1321,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                 ),
                                 Text(
                                   _hasGroupPreset
-                                      ? 'Itens dos grupos pré-carregados pela quantidade da posição anterior • ajuste, desmarque ou adicione itens para ver estoque e falta de cada insumo'
+                                      ? 'Fluxo linear dos grupos pré-carregado (acumulando estágios em sequência) • ajuste, desmarque ou adicione itens'
                                       : 'Selecione os produtos e quantidades a produzir para ver insumos necessários, estoque atual e o que falta',
                                   style: GoogleFonts.inter(
                                     fontSize: 12,

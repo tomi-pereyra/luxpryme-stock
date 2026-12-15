@@ -14,7 +14,7 @@
     <img src="https://img.shields.io/badge/Plataformas-Windows%2010%2F11%20%7C%20Win7%20Web%20%7C%20Android-blue?style=flat-square" alt="Plataformas" />
     <img src="https://img.shields.io/badge/Flutter-3.47+-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
     <img src="https://img.shields.io/badge/Backend-Supabase%20Cloud-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
-    <img src="https://img.shields.io/badge/Testes-67%20Aprovados-brightgreen?style=flat-square" alt="Testes" />
+    <img src="https://img.shields.io/badge/Testes-68%20Aprovados-brightgreen?style=flat-square" alt="Testes" />
     <img src="https://img.shields.io/badge/Licen%C3%A7a-Propriet%C3%A1ria-red?style=flat-square" alt="Licença" />
   </p>
 </div>
@@ -81,7 +81,7 @@ flowchart TD
 ### 3. Insumos (BOM) e Relatório de Necessidade Inteligente com Substitutos
 * **Cadastro Opcional de Insumos por Item:** Associe os componentes/insumos necessários para montar cada placa ou produto (quantidade por unidade fabricada).
 * **Relatório de Necessidade Personalizável (PDF e CSV):** Selecione os produtos e quantidades a fabricar e escolha exatamente quais campos/colunas exibir ou ocultar na prévia, PDF e CSV (`Cód. Int.`, `Obs. / Posição`, `Onde é usado`, `Substitutos`, `Localização`, `Estoque` e `Falta / Status`) — ideal tanto para compras quanto para folhas enxutas de montagem na bancada.
-* **Herança Automática de Posição nos Grupos:** Ao abrir o Relatório de Necessidade na aba **Grupos**, os itens elegíveis vêm pré-selecionados automaticamente e a quantidade a montar da **Posição `N`** herda automaticamente o saldo atual da **Posição `N-1`** (mesmo que a posição anterior esteja marcada para não entrar no relatório), mantendo edição manual livre.
+* **Fluxo Linear Cumulativo nos Grupos:** Ao abrir o Relatório de Necessidade na aba **Grupos**, os estágios seguintes em sequência herdam e acumulam automaticamente o fluxo linear de produção (ex.: se a Posição `1º` fora do relatório tem `100`, e a Posição `2º` tem `50`, o relatório pré-seleciona **`100`** para a `2º` e **`150`** para a `3º`; se a `2º` tiver `0`, pré-seleciona **`100`** em cada), mantendo edição manual livre.
 * **Insumos Substitutos Específicos por Produto com Prioridade de Demanda Principal:** Dentro da lista de insumos de cada produto (`Insumos / Lista de Materiais`), cadastre **insumos substitutos** válidos especificamente para aquele produto — um substituto autorizado na *Placa A* não é usado na *Placa B* se não estiver autorizado lá. No Relatório de Necessidade, o saldo considera `Principal + Substitutos` com sinalização clara quando o principal não basta e, se o substituto também for exigido como insumo principal no mesmo relatório, o sistema **reserva primeiro a demanda principal dele** e empresta apenas a **sobra real** sem dupla contagem.
 
 ### 4. Relatórios Avançados em PDF e CSV (Setor com Filtro por Categorias, Grupos, Necessidade e Histórico)
@@ -110,7 +110,7 @@ flowchart TD
 | **Relatórios & Exportação** | PDF (A4 Direto) & CSV (UTF-8 BOM) | Relatórios de Setor (por categorias), Arquivados, Grupos, Necessidade (BOM) e Histórico |
 | **Cache Local** | LocalCacheService (Disco / Web Storage) | Persistência local para operação 100% offline-first |
 | **Tipografia** | Google Fonts (Inter / Montserrat) | Ergonomia visual de alta densidade de dados |
-| **Testes Automatizados** | Flutter Test (67 testes) | Validação de busca `O(N)`, grupos N:N, divisão de categorias, BOM, substitutos por produto, campos personalizáveis e RBAC |
+| **Testes Automatizados** | Flutter Test (68 testes) | Validação de busca `O(N)` por código, grupos N:N, fluxo linear cumulativo, divisão de categorias, BOM, substitutos por produto, campos personalizáveis e RBAC |
 
 ---
 
