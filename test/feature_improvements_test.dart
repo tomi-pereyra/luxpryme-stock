@@ -2952,5 +2952,94 @@ void main() {
       expect(r5Covered.isPrimaryInsufficient, isTrue);
       expect(r5Covered.usesSubstitutes, isTrue);
     });
+
+    test('Relatório de Necessidade personalizável: inclui Obs./Posição, limpa 2ª coluna e preserva quebras de linha no PDF', () async {
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      const cap = ProductModel(
+        id: 'cust-cap-1',
+        name: 'CAPACITOR CERAMICO SMD 0805 - 1NF/25V X7R',
+        internalCode: '1587',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 0,
+        location: 'Gaveta SMD-04',
+      );
+      const placa = ProductModel(
+        id: 'cust-placa-1',
+        name: 'PLACA ELETRONICA SLIM 800',
+        internalCode: '3777',
+        masterCategories: ['eletronica'],
+        categoryIds: [],
+        quantity: 0,
+      );
+
+      await service.createProduct(cap);
+      await service.createProduct(placa);
+      await service.setProductBomItems(placa.id, [
+        (componentProductId: cap.id, quantityPerUnit: 2, notes: 'C1, C4'),
+      ]);
+
+      final selections = const [BomBuildSelection(product: placa, buildQuantity: 1)];
+      final required = BomReportDialog.calculateRequiredInputs(
+        selections: selections,
+        allBomItems: service.currentBomItems,
+        allProducts: service.currentProducts,
+      );
+
+      expect(required.single.hasPositionNotes, isTrue);
+      expect(required.single.formattedPositionNotes(), equals('C1, C4'));
+
+      // Modo padrão: inclui Obs./Posição e preserva \n entre nome e "Usado em:" no PDF
+      final fullTable = BomReportDialog.buildReportTableData(
+        selections: selections,
+        requiredInputs: required,
+        options: const BomReportFieldOptions(),
+      );
+      expect(fullTable.headers, contains('Obs. / Posição'));
+      expect(fullTable.rows.single[1], contains('\nUsado em: '));
+      expect(fullTable.rows.single[2], equals('C1, C4'));
+
+      // Modo enxuto para montagem: somente Cód. Int., Insumo (apenas nome!), Obs./Posição e Necessário
+      final minimalTable = BomReportDialog.buildReportTableData(
+        selections: selections,
+        requiredInputs: required,
+        options: const BomReportFieldOptions(
+          showInternalCode: true,
+          showPositionNotes: true,
+          showUsedIn: false,
+          showSubstitutes: false,
+          showLocation: false,
+          showStock: false,
+          showStatus: false,
+        ),
+      );
+      expect(
+        minimalTable.headers,
+        equals(['Cód. Int.', 'Insumo', 'Obs. / Posição', 'Necessário']),
+      );
+      expect(minimalTable.rows.single[0], equals('1587'));
+      expect(minimalTable.rows.single[1], equals('CAPACITOR CERAMICO SMD 0805 - 1NF/25V X7R'));
+      expect(minimalTable.rows.single[2], equals('C1, C4'));
+      expect(minimalTable.rows.single[3], equals('2 un'));
+
+      // Localização opcional ativada
+      final withLoc = BomReportDialog.buildReportTableData(
+        selections: selections,
+        requiredInputs: required,
+        options: const BomReportFieldOptions(
+          showInternalCode: false,
+          showPositionNotes: false,
+          showUsedIn: false,
+          showSubstitutes: false,
+          showLocation: true,
+          showStock: false,
+          showStatus: false,
+        ),
+      );
+      expect(withLoc.headers, equals(['Insumo', 'Localização', 'Necessário']));
+      expect(withLoc.rows.single[1], equals('Gaveta SMD-04'));
+    });
   });
 }
