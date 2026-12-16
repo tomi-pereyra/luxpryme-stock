@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:luxpryme_stock/core/widgets/horizontal_wheel_scroll.dart';
 import 'package:luxpryme_stock/data/models/product_model.dart';
+import 'package:luxpryme_stock/screens/history/history_screen.dart';
 import 'package:luxpryme_stock/screens/inventory/groups_screen.dart';
 import 'package:luxpryme_stock/data/models/category_model.dart';
 import 'package:luxpryme_stock/data/models/master_category_model.dart';
@@ -3164,6 +3165,168 @@ void main() {
       expect(ranked[1].id, equals('p-zero-padded'));
       expect(ranked[2].id, equals('p-prefix-code'));
       expect(ranked[3].id, equals('p-name-match'));
+    });
+
+    test('Histórico filtra movimentações pelo setor ativo (com fallback por categoria)', () {
+      const prodEletr = ProductModel(
+        id: 'hist-p-eletr',
+        name: 'Resistor 10K',
+        internalCode: '101',
+        masterCategories: ['eletronica'],
+        categoryIds: ['cat-smd'],
+        quantity: 50,
+      );
+      const prodProd = ProductModel(
+        id: 'hist-p-prod',
+        name: 'Carcaça Plástica',
+        internalCode: '202',
+        masterCategories: ['producao'],
+        categoryIds: ['cat-inj'],
+        quantity: 20,
+      );
+      const cats = [
+        CategoryModel(id: 'cat-smd', name: 'SMD', masterCategories: ['eletronica']),
+        CategoryModel(id: 'cat-inj', name: 'Injeção', masterCategories: ['producao']),
+      ];
+      final productsById = {
+        prodEletr.id: prodEletr,
+        prodProd.id: prodProd,
+      };
+      final now = DateTime.now();
+      final movEletr = StockMovementModel(
+        id: 'm1',
+        productId: prodEletr.id,
+        productName: prodEletr.name,
+        categoryNames: const ['SMD'],
+        delta: -5,
+        previousQuantity: 55,
+        newQuantity: 50,
+        type: 'UNIT_REMOVE',
+        operatorName: 'Operador',
+        createdAt: now,
+      );
+      final movProd = StockMovementModel(
+        id: 'm2',
+        productId: prodProd.id,
+        productName: prodProd.name,
+        categoryNames: const ['Injeção'],
+        delta: 10,
+        previousQuantity: 10,
+        newQuantity: 20,
+        type: 'UNIT_ADD',
+        operatorName: 'Operador',
+        createdAt: now,
+      );
+      final movDeletedEletr = StockMovementModel(
+        id: 'm3',
+        productId: 'deleted-prod-id',
+        productName: 'CI Antigo',
+        categoryNames: const ['SMD'],
+        delta: -1,
+        previousQuantity: 1,
+        newQuantity: 0,
+        type: 'UNIT_REMOVE',
+        operatorName: 'Operador',
+        createdAt: now,
+      );
+
+      expect(
+        HistoryScreen.movementBelongsToSector(
+          movement: movEletr,
+          sectorId: 'eletronica',
+          productsById: productsById,
+          categories: cats,
+        ),
+        isTrue,
+      );
+      expect(
+        HistoryScreen.movementBelongsToSector(
+          movement: movProd,
+          sectorId: 'eletronica',
+          productsById: productsById,
+          categories: cats,
+        ),
+        isFalse,
+      );
+      // Fallback por categoria quando o produto não existe mais no catálogo
+      expect(
+        HistoryScreen.movementBelongsToSector(
+          movement: movDeletedEletr,
+          sectorId: 'eletronica',
+          productsById: productsById,
+          categories: cats,
+        ),
+        isTrue,
+      );
+      // Setor 'todas' sempre mostra tudo
+      expect(
+        HistoryScreen.movementBelongsToSector(
+          movement: movProd,
+          sectorId: 'todas',
+          productsById: productsById,
+          categories: cats,
+        ),
+        isTrue,
+      );
+    });
+
+    test('Relatório de Setor: filtro "Somente com estoque (> 0)" oculta itens zerados inclusive em divisão por categoria', () {
+      const products = [
+        ProductModel(
+          id: 'sr-1',
+          name: 'Item Com Estoque',
+          internalCode: '10',
+          masterCategories: ['eletronica'],
+          categoryIds: ['cat-a'],
+          quantity: 15,
+        ),
+        ProductModel(
+          id: 'sr-2',
+          name: 'Item Zerado',
+          internalCode: '20',
+          masterCategories: ['eletronica'],
+          categoryIds: ['cat-a'],
+          quantity: 0,
+        ),
+        ProductModel(
+          id: 'sr-3',
+          name: 'Item Dividido (Cat A=30, Cat B=0)',
+          internalCode: '30',
+          masterCategories: ['eletronica'],
+          categoryIds: ['cat-a', 'cat-b'],
+          categoryQuantities: {'cat-a': 30, 'cat-b': 0},
+          quantity: 30,
+        ),
+      ];
+
+      final allInSector = SectorReportDialog.buildSortedReportProducts(
+        sourceProducts: products,
+        sectorId: 'eletronica',
+        isArchived: false,
+        sortOrder: SectorReportSortOrder.byInternalCode,
+        onlyWithStock: false,
+      );
+      expect(allInSector.length, equals(3));
+
+      final onlyNonZero = SectorReportDialog.buildSortedReportProducts(
+        sourceProducts: products,
+        sectorId: 'eletronica',
+        isArchived: false,
+        sortOrder: SectorReportSortOrder.byInternalCode,
+        onlyWithStock: true,
+      );
+      expect(onlyNonZero.map((p) => p.id), equals(['sr-1', 'sr-3']));
+
+      // Filtrando especificamente pela cat-b onde sr-3 está zerado -> oculta sr-3 também!
+      final onlyCatBNonZero = SectorReportDialog.buildSortedReportProducts(
+        sourceProducts: products,
+        sectorId: 'eletronica',
+        isArchived: false,
+        sortOrder: SectorReportSortOrder.byInternalCode,
+        categoryIds: const {'cat-b'},
+        onlyWithStock: true,
+      );
+      expect(onlyCatBNonZero, isEmpty);
     });
   });
 }

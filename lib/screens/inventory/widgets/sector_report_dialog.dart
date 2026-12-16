@@ -90,14 +90,15 @@ class SectorReportDialog extends StatefulWidget {
     return p.quantity;
   }
 
-  /// Gera a lista de produtos filtrada por setor, categorias (opcional) e status de arquivamento,
-  /// ordenada conforme escolhido.
+  /// Gera a lista de produtos filtrada por setor, categorias (opcional), status de arquivamento
+  /// e saldo em estoque ([onlyWithStock]), ordenada conforme escolhido.
   static List<ProductModel> buildSortedReportProducts({
     required List<ProductModel> sourceProducts,
     required String sectorId,
     required bool isArchived,
     required SectorReportSortOrder sortOrder,
     Set<String>? categoryIds,
+    bool onlyWithStock = false,
   }) {
     final cleanSector = sectorId.trim().toLowerCase();
     final hasCategoryFilter = categoryIds != null && categoryIds.isNotEmpty;
@@ -123,6 +124,12 @@ class SectorReportDialog extends StatefulWidget {
       filtered = ProductModel.consolidateForAllSectorsView(filtered);
     }
 
+    if (onlyWithStock) {
+      filtered = filtered
+          .where((p) => effectiveReportQuantity(p, categoryIds) > 0)
+          .toList();
+    }
+
     switch (sortOrder) {
       case SectorReportSortOrder.byInternalCode:
         filtered.sort(ProductModel.compareByInternalCode);
@@ -143,6 +150,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
   late String _selectedSectorId;
   final Set<String> _selectedCategoryIds = {};
   SectorReportSortOrder _sortOrder = SectorReportSortOrder.byName;
+  bool _onlyWithStock = false;
   bool _isExporting = false;
   bool _isPrinting = false;
   late final Stream<List<MasterCategoryModel>> _masterCategoriesStream;
@@ -266,7 +274,8 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
             pw.SizedBox(height: 2),
             pw.Text(
               _sanitizePdfText(
-                'Ordenação: ${_sortOrder.label}  |  Itens: ${reportItems.length}  |  Soma em estoque: $formattedTotal',
+                'Ordenação: ${_sortOrder.label}  |  Itens: ${reportItems.length}  |  Soma em estoque: $formattedTotal'
+                '${_onlyWithStock ? "  |  Filtro: Somente com estoque (> 0)" : ""}',
               ),
               style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey800),
             ),
@@ -455,12 +464,13 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
               builder: (context, prodSnap) {
                 final allProducts = prodSnap.data ?? InventoryService.instance.currentProducts;
 
-                // Produtos no setor escolhido (antes do filtro de categoria) para contar itens por categoria
+                // Produtos no setor escolhido (antes do filtro de categoria e estoque) para manter categorias estáveis
                 final sectorProducts = SectorReportDialog.buildSortedReportProducts(
                   sourceProducts: allProducts,
                   sectorId: _selectedSectorId,
                   isArchived: widget.isArchived,
                   sortOrder: _sortOrder,
+                  onlyWithStock: false,
                 );
 
                 final sectorCategories = InventoryService.instance.getCategoriesForSector(
@@ -502,7 +512,7 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                     'Sem Categoria',
                 ];
 
-                final reportItems = effectiveSelectedCategories.isEmpty
+                final allItemsBeforeStockFilter = effectiveSelectedCategories.isEmpty
                     ? sectorProducts
                     : SectorReportDialog.buildSortedReportProducts(
                         sourceProducts: allProducts,
@@ -510,7 +520,23 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                         isArchived: widget.isArchived,
                         sortOrder: _sortOrder,
                         categoryIds: effectiveSelectedCategories,
+                        onlyWithStock: false,
                       );
+                final reportItems = _onlyWithStock
+                    ? allItemsBeforeStockFilter
+                        .where((p) =>
+                            SectorReportDialog.effectiveReportQuantity(
+                                p, effectiveSelectedCategories) >
+                            0)
+                        .toList()
+                    : allItemsBeforeStockFilter;
+                final zeroStockCount = allItemsBeforeStockFilter.length -
+                    allItemsBeforeStockFilter
+                        .where((p) =>
+                            SectorReportDialog.effectiveReportQuantity(
+                                p, effectiveSelectedCategories) >
+                            0)
+                        .length;
                 final totalUnits = reportItems.fold<double>(
                   0,
                   (sum, p) =>
@@ -773,29 +799,59 @@ class _SectorReportDialogState extends State<SectorReportDialog> {
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 6,
-                                  children: SectorReportSortOrder.values.map((ord) {
-                                    final isSel = _sortOrder == ord;
-                                    return ChoiceChip(
+                                  children: [
+                                    ...SectorReportSortOrder.values.map((ord) {
+                                      final isSel = _sortOrder == ord;
+                                      return ChoiceChip(
+                                        avatar: Icon(
+                                          ord == SectorReportSortOrder.byInternalCode
+                                              ? Icons.tag
+                                              : Icons.sort_by_alpha,
+                                          size: 16,
+                                          color: isSel ? AppColors.primary : AppColors.textSecondary,
+                                        ),
+                                        label: Text(ord.label),
+                                        selected: isSel,
+                                        selectedColor: AppColors.primaryContainer,
+                                        labelStyle: GoogleFonts.inter(
+                                          fontSize: 12,
+                                          fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                          color: isSel ? AppColors.primaryDark : AppColors.textPrimary,
+                                        ),
+                                        onSelected: (_) {
+                                          setState(() => _sortOrder = ord);
+                                        },
+                                      );
+                                    }),
+                                    FilterChip(
                                       avatar: Icon(
-                                        ord == SectorReportSortOrder.byInternalCode
-                                            ? Icons.tag
-                                            : Icons.sort_by_alpha,
-                                        size: 16,
-                                        color: isSel ? AppColors.primary : AppColors.textSecondary,
+                                        Icons.inventory_2_outlined,
+                                        size: 15,
+                                        color: _onlyWithStock
+                                            ? const Color(0xFF047857)
+                                            : AppColors.textSecondary,
                                       ),
-                                      label: Text(ord.label),
-                                      selected: isSel,
-                                      selectedColor: AppColors.primaryContainer,
+                                      label: Text(
+                                        zeroStockCount > 0
+                                            ? 'Somente com estoque (> 0) • oculta $zeroStockCount zerado(s)'
+                                            : 'Somente com estoque (> 0)',
+                                      ),
+                                      selected: _onlyWithStock,
+                                      selectedColor: const Color(0xFFD1FAE5),
+                                      checkmarkColor: const Color(0xFF047857),
                                       labelStyle: GoogleFonts.inter(
                                         fontSize: 12,
-                                        fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
-                                        color: isSel ? AppColors.primaryDark : AppColors.textPrimary,
+                                        fontWeight:
+                                            _onlyWithStock ? FontWeight.w700 : FontWeight.w500,
+                                        color: _onlyWithStock
+                                            ? const Color(0xFF065F46)
+                                            : AppColors.textPrimary,
                                       ),
-                                      onSelected: (_) {
-                                        setState(() => _sortOrder = ord);
+                                      onSelected: (v) {
+                                        setState(() => _onlyWithStock = v);
                                       },
-                                    );
-                                  }).toList(),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),

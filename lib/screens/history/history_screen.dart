@@ -7,7 +7,9 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/widgets/horizontal_wheel_scroll.dart';
 import '../../data/models/category_model.dart';
+import '../../data/models/master_category_model.dart';
 import '../../data/models/product_model.dart';
 import '../../data/models/stock_movement_model.dart';
 import '../../data/services/inventory_service.dart';
@@ -80,8 +82,47 @@ class GroupedUnitMovementEntry extends HistoryItemEntry {
 
 class HistoryScreen extends StatefulWidget {
   final List<CategoryModel> categories;
+  final String initialSectorId;
 
-  const HistoryScreen({super.key, required this.categories});
+  const HistoryScreen({
+    super.key,
+    required this.categories,
+    this.initialSectorId = 'todas',
+  });
+
+  /// Determina se a movimentação [movement] pertence ao setor [sectorId].
+  /// - `'todas'` (ou vazio) aceita todas as movimentações.
+  /// - Consulta primeiro os setores (`masterCategories`) do produto vinculado em [productsById]
+  ///   (inclusive itens na lixeira/arquivados), garantindo precisão para estoques duplicados.
+  /// - Como fallback (caso o produto tenha sido removido permanentemente), verifica os setores
+  ///   das categorias registradas em [movement.categoryNames].
+  static bool movementBelongsToSector({
+    required StockMovementModel movement,
+    required String sectorId,
+    required Map<String, ProductModel> productsById,
+    required List<CategoryModel> categories,
+  }) {
+    final cleanSector = sectorId.trim().toLowerCase();
+    if (cleanSector.isEmpty || cleanSector == 'todas') return true;
+
+    final prod = productsById[movement.productId];
+    if (prod != null) {
+      return prod.masterCategories.any((m) => m.toLowerCase() == cleanSector);
+    }
+
+    if (movement.categoryNames.isNotEmpty) {
+      final movCatNamesLower =
+          movement.categoryNames.map((n) => n.trim().toLowerCase()).toSet();
+      for (final cat in categories) {
+        if (movCatNamesLower.contains(cat.name.trim().toLowerCase()) &&
+            cat.masterCategories.any((m) => m.toLowerCase() == cleanSector)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -93,12 +134,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
   bool _isFiltersExpanded = false;
 
   bool get _hasActiveFilters =>
+      _selectedSectorId != 'todas' ||
       _selectedSourceFilter != HistorySourceFilter.all ||
       _selectedOperator != null ||
       _selectedCategoryName != null ||
       _selectedPeriod != HistoryPeriodFilter.all ||
       _selectedQtyFilter != HistoryQuantityFilter.all;
 
+  late String _selectedSectorId;
   String _searchItemQuery = '';
   String? _selectedCategoryName;
   String? _selectedOperator;
@@ -168,6 +211,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
+    final initSector = widget.initialSectorId.trim();
+    _selectedSectorId = initSector.isEmpty ? 'todas' : initSector;
     _movementsStream = InventoryService.instance.streamMovements();
     _itemSearchController.addListener(_onSearchChanged);
   }
@@ -223,8 +268,40 @@ class _HistoryScreenState extends State<HistoryScreen> {
     });
   }
 
-  List<StockMovementModel> _applyFilters(List<StockMovementModel> movements) {
+  Map<String, ProductModel> _buildProductsByIdIndex() {
+    final map = <String, ProductModel>{};
+    for (final p in InventoryService.instance.currentProducts) {
+      map[p.id] = p;
+    }
+    for (final p in InventoryService.instance.currentTrashProducts) {
+      map.putIfAbsent(p.id, () => p);
+    }
+    return map;
+  }
+
+  String _selectedSectorDisplayName(List<MasterCategoryModel> masterCats) {
+    if (_selectedSectorId == 'todas') return 'Todos os Setores';
+    final match = masterCats.where(
+      (m) => m.id.toLowerCase() == _selectedSectorId.toLowerCase(),
+    );
+    return match.isNotEmpty ? match.first.name : _selectedSectorId;
+  }
+
+  List<StockMovementModel> _applyFilters(
+    List<StockMovementModel> movements,
+    Map<String, ProductModel> productsById,
+  ) {
     final filtered = movements.where((m) {
+      // 0. Filtro por Setor (inicializado com o setor ativo ao abrir o histórico)
+      if (!HistoryScreen.movementBelongsToSector(
+        movement: m,
+        sectorId: _selectedSectorId,
+        productsById: productsById,
+        categories: widget.categories,
+      )) {
+        return false;
+      }
+
       // 1. Filtro por Busca Desordenada (Nome, Código Interno, P/N)
       if (_searchItemQuery.isNotEmpty) {
         final tokens = _searchItemQuery
@@ -350,6 +427,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final periodLabel = _selectedPeriod == HistoryPeriodFilter.custom && _selectedSpecificDate != null
           ? DateFormat('dd/MM/yyyy').format(_selectedSpecificDate!)
           : _selectedPeriod.label;
+      final sectorLabel = _selectedSectorDisplayName(InventoryService.instance.masterCategories);
 
       final headers = ['Data / Hora', 'Cód. Int.', 'Produto', 'Qtd', 'Origem', 'Operador', 'Obs.'];
       final rows = filteredList.map((m) {
@@ -396,7 +474,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               pw.SizedBox(height: 2),
               pw.Text(
                 _sanitizePdfText(
-                  'Periodo: $periodLabel | Operador: ${_selectedOperator ?? "Todos"} | Registros: ${filteredList.length} | Entradas: +${ProductModel.formatQuantity(totalEntries)} | Saidas: -${ProductModel.formatQuantity(totalExits)} | Saldo: ${balance >= 0 ? "+" : ""}${ProductModel.formatQuantity(balance)}',
+                  'Setor: $sectorLabel | Periodo: $periodLabel | Operador: ${_selectedOperator ?? "Todos"} | Registros: ${filteredList.length} | Entradas: +${ProductModel.formatQuantity(totalEntries)} | Saidas: -${ProductModel.formatQuantity(totalExits)} | Saldo: ${balance >= 0 ? "+" : ""}${ProductModel.formatQuantity(balance)}',
                 ),
                 style: const pw.TextStyle(fontSize: 8.5, color: PdfColors.grey800),
               ),
@@ -720,8 +798,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
           }
 
           final allMovements = snapshot.data ?? [];
-          final filteredList = _applyFilters(allMovements);
+          final productsById = _buildProductsByIdIndex();
+          final masterCats = InventoryService.instance.masterCategories;
+          final filteredList = _applyFilters(allMovements, productsById);
           final displayItems = _groupMovementsForDisplay(filteredList);
+
+          // Categorias disponíveis para o setor selecionado
+          final visibleCategories = _selectedSectorId == 'todas'
+              ? widget.categories
+              : widget.categories
+                  .where((c) => c.masterCategories
+                      .any((m) => m.toLowerCase() == _selectedSectorId.toLowerCase()))
+                  .toList();
+          final effectiveCategoryValue = visibleCategories
+                  .any((c) => c.name == _selectedCategoryName)
+              ? _selectedCategoryName
+              : null;
 
           // Extrai operadores únicos presentes no histórico
           final operatorNames = allMovements
@@ -740,6 +832,84 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    // Barra de Setores (inicia no setor em que o usuário estava)
+                    HorizontalWheelScroll(
+                      builder: (context, scrollController) => SingleChildScrollView(
+                        controller: scrollController,
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                avatar: Icon(
+                                  Icons.grid_view_rounded,
+                                  size: 14,
+                                  color: _selectedSectorId == 'todas'
+                                      ? AppColors.primaryDark
+                                      : AppColors.textSecondary,
+                                ),
+                                label: const Text('Todos os Setores'),
+                                selected: _selectedSectorId == 'todas',
+                                selectedColor: AppColors.primaryContainer,
+                                visualDensity: VisualDensity.compact,
+                                labelStyle: GoogleFonts.inter(
+                                  fontSize: 11.5,
+                                  fontWeight: _selectedSectorId == 'todas'
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: _selectedSectorId == 'todas'
+                                      ? AppColors.primaryDark
+                                      : AppColors.textPrimary,
+                                ),
+                                onSelected: (_) {
+                                  setState(() => _selectedSectorId = 'todas');
+                                },
+                              ),
+                            ),
+                            ...masterCats.map((mc) {
+                              final isSel =
+                                  _selectedSectorId.toLowerCase() == mc.id.toLowerCase();
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  avatar: Icon(
+                                    mc.icon,
+                                    size: 14,
+                                    color: isSel ? mc.color : AppColors.textSecondary,
+                                  ),
+                                  label: Text(mc.name),
+                                  selected: isSel,
+                                  selectedColor: mc.color.withValues(alpha: 0.16),
+                                  visualDensity: VisualDensity.compact,
+                                  labelStyle: GoogleFonts.inter(
+                                    fontSize: 11.5,
+                                    fontWeight: isSel ? FontWeight.w700 : FontWeight.w500,
+                                    color: isSel ? mc.color : AppColors.textPrimary,
+                                  ),
+                                  onSelected: (_) {
+                                    setState(() {
+                                      _selectedSectorId = mc.id;
+                                      if (_selectedCategoryName != null) {
+                                        final stillValid = widget.categories.any(
+                                          (c) =>
+                                              c.name == _selectedCategoryName &&
+                                              c.masterCategories.any(
+                                                  (m) => m.toLowerCase() == mc.id.toLowerCase()),
+                                        );
+                                        if (!stillValid) _selectedCategoryName = null;
+                                      }
+                                    });
+                                  },
+                                ),
+                              );
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
                     // Busca desordenada por item
                     TextField(
                       controller: _itemSearchController,
@@ -803,6 +973,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                               label: const Text('Limpar', style: TextStyle(fontSize: 12, color: AppColors.stockZero)),
                               onPressed: () {
                                 setState(() {
+                                  _selectedSectorId = 'todas';
                                   _selectedSourceFilter = HistorySourceFilter.all;
                                   _selectedOperator = null;
                                   _selectedCategoryName = null;
@@ -985,7 +1156,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           ),
                           child: DropdownButtonHideUnderline(
                             child: DropdownButton<String?>(
-                              value: _selectedCategoryName,
+                              value: effectiveCategoryValue,
                               isDense: true,
                               hint: const Text('Todas Categorias', style: TextStyle(fontSize: 12)),
                               items: [
@@ -993,7 +1164,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   value: null,
                                   child: Text('Todas Categorias', style: TextStyle(fontSize: 12)),
                                 ),
-                                ...widget.categories.map((c) {
+                                ...visibleCategories.map((c) {
                                   return DropdownMenuItem(
                                     value: c.name,
                                     child: Text(c.name, style: const TextStyle(fontSize: 12)),

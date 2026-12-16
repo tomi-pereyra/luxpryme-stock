@@ -1653,7 +1653,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         onPressed: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
-                              builder: (_) => HistoryScreen(categories: categories),
+                              builder: (_) => HistoryScreen(
+                                categories: categories,
+                                initialSectorId: _selectedMasterCategory,
+                              ),
                             ),
                           );
                         },
@@ -1775,7 +1778,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           } else if (val == 'history') {
                             Navigator.of(context).push(
                               MaterialPageRoute(
-                                builder: (_) => HistoryScreen(categories: categories),
+                                builder: (_) => HistoryScreen(
+                                  categories: categories,
+                                  initialSectorId: _selectedMasterCategory,
+                                ),
                               ),
                             );
                           } else if (val == 'trash') {
