@@ -62,7 +62,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   String _searchQuery = '';
   String _selectedMasterCategory = 'todas';
-  String? _selectedCategoryId;
+  final List<String> _selectedCategoryIds = [];
   String? _selectedSubcategory;
   final Set<String> _customSubcategories = {};
   SortOption _selectedSort = SortOption.nameAsc;
@@ -86,14 +86,36 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   List<CategoryModel>? _memoCategories;
   String? _memoFilterSector;
-  String? _memoFilterCategoryId;
+  String _memoFilterCategoryKey = '';
   String? _memoFilterSubcategory;
   String? _memoFilterSearch;
   SortOption? _memoFilterSort;
   int _memoCustomSubcatsLen = 0;
   List<CategoryModel> _memoSectorCategories = const [];
+  List<CategoryModel> _memoCoOccurringCategories = const [];
   List<ProductModel> _memoFilteredProducts = const [];
   List<String> _memoAvailableSubcategories = const [];
+
+  String? get _primarySelectedCategoryId =>
+      _selectedCategoryIds.isNotEmpty ? _selectedCategoryIds.first : null;
+
+  void _toggleCategoryFilter(String categoryId) {
+    setState(() {
+      if (_selectedCategoryIds.contains(categoryId)) {
+        _selectedCategoryIds.remove(categoryId);
+      } else {
+        _selectedCategoryIds.add(categoryId);
+      }
+      _selectedSubcategory = null;
+    });
+  }
+
+  void _clearCategoryFilters() {
+    setState(() {
+      _selectedCategoryIds.clear();
+      _selectedSubcategory = null;
+    });
+  }
 
   bool get isWindowsDesktop => defaultTargetPlatform == TargetPlatform.windows;
 
@@ -210,11 +232,14 @@ class _InventoryScreenState extends State<InventoryScreen> {
       context,
       categories: sectorCategories,
       products: sectorProducts,
-      initialCategoryId: _selectedCategoryId,
+      initialCategoryId: _primarySelectedCategoryId,
       initialSubcategory: _selectedSubcategory,
       onSelect: (categoryId, subcategory) {
         setState(() {
-          _selectedCategoryId = categoryId;
+          _selectedCategoryIds.clear();
+          if (categoryId != null && categoryId.isNotEmpty) {
+            _selectedCategoryIds.add(categoryId);
+          }
           _selectedSubcategory = subcategory;
         });
       },
@@ -261,7 +286,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       context: context,
       builder: (_) => ProductFormDialog(
         categories: categories,
-        initialCategoryId: _selectedCategoryId,
+        initialCategoryId: _primarySelectedCategoryId,
         initialSectorId: _selectedMasterCategory,
       ),
     );
@@ -522,13 +547,14 @@ class _InventoryScreenState extends State<InventoryScreen> {
       onTap: () {
         setState(() {
           _selectedMasterCategory = id;
-          if (_selectedCategoryId != null && id != 'todas') {
+          if (_selectedCategoryIds.isNotEmpty && id != 'todas') {
             final validCats = InventoryService.instance.getCategoriesForSector(
               id,
               onlyArchived: false,
             );
-            if (!validCats.any((c) => c.id == _selectedCategoryId)) {
-              _selectedCategoryId = null;
+            final validIds = validCats.map((c) => c.id).toSet();
+            _selectedCategoryIds.removeWhere((cid) => !validIds.contains(cid));
+            if (_selectedCategoryIds.isEmpty) {
               _selectedSubcategory = null;
             }
           }
@@ -586,14 +612,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
     List<CategoryModel> categories,
     List<ProductModel> rawProducts,
   ) {
-    if (_selectedCategoryId == null) return [];
-    final selectedCat = categories.firstWhere(
-      (c) => c.id == _selectedCategoryId,
-      orElse: () => CategoryModel(id: _selectedCategoryId!, name: ''),
-    );
-    final set = <String>{...selectedCat.subcategories};
+    if (_selectedCategoryIds.isEmpty) return [];
+    final set = <String>{};
+    for (final cid in _selectedCategoryIds) {
+      final selectedCat = categories.where((c) => c.id == cid);
+      for (final c in selectedCat) {
+        set.addAll(c.subcategories);
+      }
+    }
     for (final p in rawProducts) {
-      if (p.categoryIds.contains(_selectedCategoryId)) {
+      if (_selectedMasterCategory != 'todas' &&
+          !p.masterCategories.contains(_selectedMasterCategory)) {
+        continue;
+      }
+      if (_selectedCategoryIds.every((cid) => p.categoryIds.contains(cid))) {
         for (final sub in p.subcategories) {
           if (sub.trim().isNotEmpty) set.add(sub.trim());
         }
@@ -639,9 +671,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
   ) {
     _ensureBaseProductCache(allStreamProducts);
 
+    final categoryKey = _selectedCategoryIds.join('|');
     final sameInputs = identical(_memoCategories, categories) &&
         _memoFilterSector == _selectedMasterCategory &&
-        _memoFilterCategoryId == _selectedCategoryId &&
+        _memoFilterCategoryKey == categoryKey &&
         _memoFilterSubcategory == _selectedSubcategory &&
         _memoFilterSearch == _searchQuery &&
         _memoFilterSort == _selectedSort &&
@@ -651,7 +684,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
     _memoCategories = categories;
     _memoFilterSector = _selectedMasterCategory;
-    _memoFilterCategoryId = _selectedCategoryId;
+    _memoFilterCategoryKey = categoryKey;
     _memoFilterSubcategory = _selectedSubcategory;
     _memoFilterSearch = _searchQuery;
     _memoFilterSort = _selectedSort;
@@ -663,6 +696,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
       products: allStreamProducts,
       onlyArchived: false,
     );
+
+    final sectorProducts = _selectedMasterCategory == 'todas'
+        ? _memoConsolidatedAll
+        : _memoRawProducts
+            .where((p) => p.masterCategories.contains(_selectedMasterCategory))
+            .toList();
+    final coIds = ProductModel.coOccurringCategoryIds(
+      products: sectorProducts,
+      selectedCategoryIds: _selectedCategoryIds,
+    );
+    _memoCoOccurringCategories = _memoSectorCategories
+        .where((c) => coIds.contains(c.id))
+        .toList();
+
     _memoFilteredProducts = _filterAndSortProducts(_memoRawProducts, categoryMap);
     _memoAvailableSubcategories = _getAvailableSubcategories(_memoSectorCategories, _memoRawProducts);
   }
@@ -682,10 +729,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
       list = List<ProductModel>.from(_memoConsolidatedAll);
     }
 
-    // 1. Filtro por Categoria (Suporta múltiplas categorias por produto)
-    if (_selectedCategoryId != null) {
+    // 1. Filtro por Categorias Combinadas (Interseção: o produto deve conter TODAS as categorias marcadas)
+    if (_selectedCategoryIds.isNotEmpty) {
       list = list
-          .where((p) => p.categoryIds.contains(_selectedCategoryId))
+          .where((p) => _selectedCategoryIds.every((cid) => p.categoryIds.contains(cid)))
           .toList();
     }
 
@@ -782,151 +829,179 @@ class _InventoryScreenState extends State<InventoryScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryContainer,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: const Icon(Icons.folder_special_outlined,
-                            size: 18, color: AppColors.primary),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Categorias do Setor "$masterCatName"',
-                          style: GoogleFonts.inter(
-                              fontSize: 16, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-                  child: Text(
-                    'Selecione uma categoria para filtrar:',
-                    style: GoogleFonts.inter(
-                        fontSize: 12, color: AppColors.textSecondary),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ListTile(
-                  leading: Icon(
-                    (_selectedCategoryId == null && _selectedSubcategory == null)
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
-                    color: AppColors.primary,
-                  ),
-                  title: const Text('Todos os itens deste setor'),
-                  onTap: () {
-                    setState(() {
-                      _selectedCategoryId = null;
-                      _selectedSubcategory = null;
-                    });
-                    Navigator.pop(ctx);
-                  },
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      ...sectorCategories.map((cat) {
-                        final isSelected = _selectedCategoryId == cat.id;
-                        final count = prodsInMaster
-                            .where((p) => p.categoryIds.contains(cat.id))
-                            .length;
-                        return ListTile(
-                          leading: Icon(
-                            isSelected ? Icons.check_circle : Icons.folder_outlined,
-                            color: isSelected
-                                ? AppColors.primary
-                                : AppColors.textSecondary,
-                            size: 20,
-                          ),
-                          title: Text(cat.name,
-                              style: GoogleFonts.inter(
-                                  fontSize: 13,
-                                  fontWeight: isSelected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500)),
-                          trailing: count > 0
-                              ? Text('$count un',
-                                  style: const TextStyle(
-                                      fontSize: 11,
-                                      color: AppColors.textSecondary))
-                              : null,
-                          onTap: () {
-                            setState(() {
-                              _selectedCategoryId = isSelected ? null : cat.id;
-                              _selectedSubcategory = null;
-                            });
-                            Navigator.pop(ctx);
-                          },
-                        );
-                      }),
-                      if (sortedSubcats.isNotEmpty) ...[
-                        const Divider(),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 4),
-                          child: Text(
-                            'Sub-categorias:',
-                            style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.textSecondary),
-                          ),
-                        ),
-                        ...sortedSubcats.map((sub) {
-                          final isSelected = _selectedSubcategory == sub;
-                          final count = prodsInMaster
-                              .where((p) =>
-                                  p.subcategories.contains(sub) ||
-                                  p.subcategory == sub)
-                              .length;
-                          return ListTile(
-                            leading: Icon(
-                              isSelected
-                                  ? Icons.check_circle
-                                  : Icons.label_outline,
-                              color: isSelected
-                                  ? AppColors.primary
-                                  : AppColors.textMuted,
-                              size: 18,
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            final coIds = _selectedCategoryIds.isEmpty
+                ? null
+                : ProductModel.coOccurringCategoryIds(
+                    products: prodsInMaster,
+                    selectedCategoryIds: _selectedCategoryIds,
+                  );
+            final visibleSheetCategories = _selectedCategoryIds.isEmpty
+                ? sectorCategories
+                : sectorCategories
+                    .where((c) => _selectedCategoryIds.contains(c.id) || (coIds?.contains(c.id) ?? false))
+                    .toList();
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryContainer,
+                              borderRadius: BorderRadius.circular(6),
                             ),
-                            title: Text(sub,
-                                style: GoogleFonts.inter(fontSize: 13)),
-                            trailing: Text('$count un',
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    color: AppColors.textSecondary)),
-                            onTap: () {
-                              setState(() {
-                                _selectedSubcategory = isSelected ? null : sub;
-                              });
-                              Navigator.pop(ctx);
-                            },
-                          );
-                        }),
-                      ],
-                    ],
-                  ),
+                            child: const Icon(Icons.folder_special_outlined,
+                                size: 18, color: AppColors.primary),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Categorias do Setor "$masterCatName"',
+                              style: GoogleFonts.inter(
+                                  fontSize: 16, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          if (_selectedCategoryIds.isNotEmpty)
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              child: const Text('Aplicar'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+                      child: Text(
+                        _selectedCategoryIds.isEmpty
+                            ? 'Selecione uma ou mais categorias para filtrar:'
+                            : 'Combine com outras categorias que aparecem juntas nos mesmos produtos:',
+                        style: GoogleFonts.inter(
+                            fontSize: 12, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ListTile(
+                      leading: Icon(
+                        (_selectedCategoryIds.isEmpty && _selectedSubcategory == null)
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_off,
+                        color: AppColors.primary,
+                      ),
+                      title: const Text('Todos os itens deste setor'),
+                      onTap: () {
+                        setState(() {
+                          _selectedCategoryIds.clear();
+                          _selectedSubcategory = null;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          ...visibleSheetCategories.map((cat) {
+                            final isSelected = _selectedCategoryIds.contains(cat.id);
+                            final count = prodsInMaster.where((p) {
+                              if (!p.categoryIds.contains(cat.id)) return false;
+                              return _selectedCategoryIds.every((cid) => p.categoryIds.contains(cid));
+                            }).length;
+                            return ListTile(
+                              leading: Icon(
+                                isSelected ? Icons.check_box : Icons.check_box_outline_blank,
+                                color: isSelected
+                                    ? AppColors.primary
+                                    : AppColors.textSecondary,
+                                size: 20,
+                              ),
+                              title: Text(cat.name,
+                                  style: GoogleFonts.inter(
+                                      fontSize: 13,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500)),
+                              trailing: count > 0
+                                  ? Text('$count un',
+                                      style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppColors.textSecondary))
+                                  : null,
+                              onTap: () {
+                                setState(() {
+                                  if (isSelected) {
+                                    _selectedCategoryIds.remove(cat.id);
+                                  } else {
+                                    _selectedCategoryIds.add(cat.id);
+                                  }
+                                  _selectedSubcategory = null;
+                                });
+                                setSheetState(() {});
+                              },
+                            );
+                          }),
+                          if (sortedSubcats.isNotEmpty) ...[
+                            const Divider(),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 20, vertical: 4),
+                              child: Text(
+                                'Sub-categorias:',
+                                style: GoogleFonts.inter(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textSecondary),
+                              ),
+                            ),
+                            ...sortedSubcats.map((sub) {
+                              final isSelected = _selectedSubcategory == sub;
+                              final count = prodsInMaster
+                                  .where((p) =>
+                                      p.subcategories.contains(sub) ||
+                                      p.subcategory == sub)
+                                  .length;
+                              return ListTile(
+                                leading: Icon(
+                                  isSelected
+                                      ? Icons.check_circle
+                                      : Icons.label_outline,
+                                  color: isSelected
+                                      ? AppColors.primary
+                                      : AppColors.textMuted,
+                                  size: 18,
+                                ),
+                                title: Text(sub,
+                                    style: GoogleFonts.inter(fontSize: 13)),
+                                trailing: Text('$count un',
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        color: AppColors.textSecondary)),
+                                onTap: () {
+                                  setState(() {
+                                    _selectedSubcategory = isSelected ? null : sub;
+                                  });
+                                  Navigator.pop(ctx);
+                                },
+                              );
+                            }),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         );
       },
     );
@@ -1161,7 +1236,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     Navigator.pop(ctx);
                     BatchChangeCategoryDialog.show(
                       context,
-                      initialSourceCategoryId: _selectedCategoryId,
+                      initialSourceCategoryId: _primarySelectedCategoryId,
                       initialSectorId: _selectedMasterCategory,
                     );
                   },
@@ -1896,18 +1971,24 @@ class _InventoryScreenState extends State<InventoryScreen> {
               final rawProducts = _memoRawProducts;
               final sectorCategories = _memoSectorCategories;
 
-              if (_selectedCategoryId != null &&
-                  !sectorCategories.any((c) => c.id == _selectedCategoryId)) {
+              final validSectorCatIds = sectorCategories.map((c) => c.id).toSet();
+              if (_selectedCategoryIds.any((cid) => !validSectorCatIds.contains(cid))) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted) {
                     setState(() {
-                      _selectedCategoryId = null;
-                      _selectedSubcategory = null;
+                      _selectedCategoryIds.removeWhere((cid) => !validSectorCatIds.contains(cid));
+                      if (_selectedCategoryIds.isEmpty) {
+                        _selectedSubcategory = null;
+                      }
                     });
                   }
                 });
               }
 
+              final effectiveSelectedCategoryIds = _selectedCategoryIds
+                  .where((cid) => validSectorCatIds.contains(cid))
+                  .toList();
+              final coOccurringCategories = _memoCoOccurringCategories;
               final filteredProducts = _memoFilteredProducts;
               final availableSubcategories = _memoAvailableSubcategories;
 
@@ -2116,47 +2197,104 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 },
               ),
 
-              // Chip indicando filtro de categoria comum ativo no mobile
-              if (isMobile && (_selectedCategoryId != null || _selectedSubcategory != null))
+              // Chips indicando filtros de categoria ativos + categorias co-ocorrentes no mobile
+              if (isMobile && (effectiveSelectedCategoryIds.isNotEmpty || _selectedSubcategory != null))
                 Container(
                   color: Colors.white,
                   padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: AppColors.primaryContainer,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: AppColors.primaryLight),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.filter_alt, size: 14, color: AppColors.primaryDark),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Filtro: ${_selectedSubcategory ?? categoryMap[_selectedCategoryId] ?? ""}',
-                              style: GoogleFonts.inter(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.primaryDark,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final cid in effectiveSelectedCategoryIds) ...[
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  categoryMap[cid] ?? '',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                InkWell(
+                                  onTap: () => _toggleCategoryFilter(cid),
+                                  child: const Icon(Icons.close, size: 14, color: Colors.white),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (_selectedSubcategory != null)
+                          Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.primaryContainer,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: AppColors.primaryLight),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _selectedSubcategory!,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.primaryDark,
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                InkWell(
+                                  onTap: () => setState(() => _selectedSubcategory = null),
+                                  child: const Icon(Icons.close, size: 14, color: AppColors.primaryDark),
+                                ),
+                              ],
+                            ),
+                          ),
+                        for (final coCat in coOccurringCategories)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: InkWell(
+                              onTap: () => _toggleCategoryFilter(coCat.id),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: AppColors.primaryLight),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.add, size: 13, color: AppColors.primary),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      coCat.name,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.primaryDark,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            InkWell(
-                              onTap: () {
-                                setState(() {
-                                  _selectedCategoryId = null;
-                                  _selectedSubcategory = null;
-                                });
-                              },
-                              child: const Icon(Icons.close, size: 14, color: AppColors.primaryDark),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                          ),
+                      ],
+                    ),
                   ),
                 ),
 
@@ -2290,17 +2428,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   padding: const EdgeInsets.only(bottom: 12),
                   child: CategoryFilterBar(
                     categories: sectorCategories,
-                    selectedCategoryId: sectorCategories.any((c) => c.id == _selectedCategoryId)
-                        ? _selectedCategoryId
-                        : null,
+                    selectedCategoryIds: effectiveSelectedCategoryIds,
+                    coOccurringCategories: coOccurringCategories,
                     selectedSubcategory: _selectedSubcategory,
                     availableSubcategories: availableSubcategories,
-                    onSelectCategory: (id) {
-                      setState(() {
-                        _selectedCategoryId = id;
-                        _selectedSubcategory = null;
-                      });
-                    },
+                    onToggleCategory: _toggleCategoryFilter,
+                    onClearCategories: _clearCategoryFilters,
                     onSelectSubcategory: (sub) {
                       setState(() => _selectedSubcategory = sub);
                     },
@@ -2321,7 +2454,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     onBatchChangeCategory: () {
                       BatchChangeCategoryDialog.show(
                         context,
-                        initialSourceCategoryId: _selectedCategoryId,
+                        initialSourceCategoryId: effectiveSelectedCategoryIds.isNotEmpty
+                            ? effectiveSelectedCategoryIds.first
+                            : null,
                         initialSectorId: _selectedMasterCategory,
                       );
                     },
@@ -2392,7 +2527,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                 return ProductCard(
                                   product: product,
                                   categoryNameMap: categoryMap,
-                                  activeCategoryId: _selectedCategoryId,
+                                  activeCategoryId: effectiveSelectedCategoryIds.isNotEmpty
+                                      ? effectiveSelectedCategoryIds.first
+                                      : null,
+                                  activeCategoryIds: effectiveSelectedCategoryIds,
                                   onEdit: () => _openEditProductDialog(
                                       product, categories),
                                   onDelete: () =>

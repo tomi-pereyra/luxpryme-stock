@@ -14,6 +14,7 @@ class ProductCard extends StatelessWidget {
   final ProductModel product;
   final Map<String, String>? categoryNameMap;
   final String? activeCategoryId;
+  final List<String> activeCategoryIds;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
   final VoidCallback onOpenCart;
@@ -27,6 +28,7 @@ class ProductCard extends StatelessWidget {
     required this.product,
     this.categoryNameMap,
     this.activeCategoryId,
+    this.activeCategoryIds = const [],
     required this.onEdit,
     required this.onDelete,
     required this.onOpenCart,
@@ -35,6 +37,24 @@ class ProductCard extends StatelessWidget {
     this.onDuplicateStock,
     this.onOpenGroup,
   });
+
+  Set<String> get _effectiveActiveCategoryIds {
+    if (activeCategoryIds.isNotEmpty) return activeCategoryIds.toSet();
+    if (activeCategoryId != null && activeCategoryId!.isNotEmpty) {
+      return {activeCategoryId!};
+    }
+    return const {};
+  }
+
+  /// Quando há exatamente 1 categoria da separação de estoque ativa nos filtros, retorna seu ID
+  /// (ex: filtrando por "Placas" + "Revisar", onde apenas "Revisar" está na separação).
+  String? get _singleActiveSplitCategoryId {
+    if (!product.hasCategorySplit) return null;
+    final matched = _effectiveActiveCategoryIds
+        .where((cid) => product.categoryQuantities.containsKey(cid))
+        .toList();
+    return matched.length == 1 ? matched.first : null;
+  }
 
   Color _getStatusColor() {
     if (product.isOutOfStock) return AppColors.stockZero;
@@ -73,7 +93,7 @@ class ProductCard extends StatelessWidget {
         context,
         product: targetProduct,
         categoryNameMap: categoryNameMap,
-        preferredCategoryId: activeCategoryId,
+        preferredCategoryId: _singleActiveSplitCategoryId ?? activeCategoryId,
         requirePositiveStock: delta < 0,
         actionTitle: delta > 0
             ? 'Adicionar +1 ${targetProduct.unitSymbol} em qual categoria?'
@@ -602,7 +622,7 @@ class ProductCard extends StatelessWidget {
                       : (categoryNameMap?[cid] ??
                           InventoryService.instance.getCategoryNameById(cid));
                   final cQty = product.quantityForCategory(cid);
-                  final isFilteredCat = activeCategoryId != null && activeCategoryId == cid;
+                  final isFilteredCat = _effectiveActiveCategoryIds.contains(cid);
                   return Container(
                     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
                     decoration: BoxDecoration(
@@ -764,14 +784,13 @@ class ProductCard extends StatelessWidget {
             // Controles de Estoque Responsivos (com Wrap para evitar overflow em larguras compactas)
             Builder(
               builder: (context) {
-                final bool showFilteredCatHighlight = product.hasCategorySplit &&
-                    activeCategoryId != null &&
-                    product.categoryQuantities.containsKey(activeCategoryId);
+                final String? highlightedSplitCatId = _singleActiveSplitCategoryId;
+                final bool showFilteredCatHighlight = highlightedSplitCatId != null;
                 final double displayedQty = showFilteredCatHighlight
-                    ? product.quantityForCategory(activeCategoryId!)
+                    ? product.quantityForCategory(highlightedSplitCatId)
                     : product.quantity;
                 final String displayedLabel = showFilteredCatHighlight
-                    ? 'ESTOQUE EM ${(categoryNameMap?[activeCategoryId!] ?? InventoryService.instance.getCategoryNameById(activeCategoryId!)).toUpperCase()}'
+                    ? 'ESTOQUE EM ${(categoryNameMap?[highlightedSplitCatId] ?? InventoryService.instance.getCategoryNameById(highlightedSplitCatId)).toUpperCase()}'
                     : (product.hasSeparateSectorStocks
                         ? 'SOMA TOTAL DOS ESTOQUES'
                         : 'ESTOQUE DISPONÍVEL');
@@ -914,7 +933,7 @@ class ProductCard extends StatelessWidget {
                                 context,
                                 product: targetProduct,
                                 categoryNameMap: categoryNameMap,
-                                preferredCategoryId: activeCategoryId,
+                                preferredCategoryId: _singleActiveSplitCategoryId ?? activeCategoryId,
                                 actionTitle: 'Movimentar qual categoria no carrinho?',
                               );
                               if (pickedCat == null || !context.mounted) return;

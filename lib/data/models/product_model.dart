@@ -170,6 +170,74 @@ class ProductModel {
     return (total * 1000).roundToDouble() / 1000;
   }
 
+  /// Remapeia a separação de estoque [categoryQuantities] ao trocar [sourceCategoryId]
+  /// por [targetCategoryId] (ou ao remover [sourceCategoryId] quando [targetCategoryId] é nulo).
+  /// - Se [sourceCategoryId] existe na separação e [targetCategoryId] é informado, transfere/soma
+  ///   a quantidade de [sourceCategoryId] para [targetCategoryId].
+  /// - Se após o remapeamento restar menos de 2 categorias na separação, retorna mapa vazio
+  ///   (voltando para estoque unificado sem perder o saldo total).
+  static Map<String, double> remapCategoryQuantities({
+    required Map<String, double> current,
+    required String? sourceCategoryId,
+    required String? targetCategoryId,
+    String? sourceCategoryName,
+  }) {
+    if (current.isEmpty || sourceCategoryId == null || sourceCategoryId.isEmpty) {
+      return current;
+    }
+    if (!current.containsKey(sourceCategoryId)) {
+      return current;
+    }
+
+    final next = <String, double>{};
+    final hasTarget = targetCategoryId != null && targetCategoryId.isNotEmpty;
+
+    for (final entry in current.entries) {
+      if (entry.key == sourceCategoryId) {
+        if (hasTarget) {
+          final merged = (next[targetCategoryId] ?? 0.0) + entry.value;
+          next[targetCategoryId] = (merged * 1000).roundToDouble() / 1000;
+        } else if (entry.value > 0 && current.length >= 3) {
+          final fallbackName = (sourceCategoryName ?? '').trim().isNotEmpty
+              ? sourceCategoryName!.trim()
+              : 'Anterior';
+          final localKey = localSplitKey(fallbackName);
+          final merged = (next[localKey] ?? 0.0) + entry.value;
+          next[localKey] = (merged * 1000).roundToDouble() / 1000;
+        }
+      } else {
+        final merged = (next[entry.key] ?? 0.0) + entry.value;
+        next[entry.key] = (merged * 1000).roundToDouble() / 1000;
+      }
+    }
+
+    if (next.length < 2) {
+      return const {};
+    }
+    return Map.unmodifiable(next);
+  }
+
+  /// Retorna os IDs das outras categorias que aparecem junto com todas as
+  /// [selectedCategoryIds] nos mesmos produtos de [products] (filtro combinado / interseção).
+  static Set<String> coOccurringCategoryIds({
+    required Iterable<ProductModel> products,
+    required Iterable<String> selectedCategoryIds,
+  }) {
+    final selectedSet = selectedCategoryIds.where((id) => id.isNotEmpty).toSet();
+    if (selectedSet.isEmpty) return const {};
+    final result = <String>{};
+    for (final p in products) {
+      if (selectedSet.every((cid) => p.categoryIds.contains(cid))) {
+        for (final cid in p.categoryIds) {
+          if (!selectedSet.contains(cid)) {
+            result.add(cid);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
   /// Retorna a quantidade deste item pertencente a [categoryId] (normal ou particular).
   /// Se [categoryId] for uma categoria normal vinculada ao item mas NÃO for um balde da divisão
   /// (ex: item dividido apenas em categorias particulares internas), retorna o saldo total do item.

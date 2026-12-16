@@ -3328,5 +3328,125 @@ void main() {
       );
       expect(onlyCatBNonZero, isEmpty);
     });
+
+    test('Trocar categoria de produto com estoque separado atualiza também categoryQuantities e vínculos de grupo', () async {
+      // 1. Teste unitário do helper remapCategoryQuantities
+      final swapped = ProductModel.remapCategoryQuantities(
+        current: const {'cat-x': 100, 'cat-y': 50},
+        sourceCategoryId: 'cat-x',
+        targetCategoryId: 'cat-z',
+      );
+      expect(swapped, equals({'cat-z': 100.0, 'cat-y': 50.0}));
+
+      // Caso de fusão quando cat-z já existia na separação
+      final merged = ProductModel.remapCategoryQuantities(
+        current: const {'cat-x': 30, 'cat-y': 50, 'cat-z': 20},
+        sourceCategoryId: 'cat-x',
+        targetCategoryId: 'cat-z',
+      );
+      expect(merged, equals({'cat-z': 50.0, 'cat-y': 50.0}));
+
+      // Caso de colapso para 1 categoria (cat-x + cat-z -> somente cat-z)
+      final collapsed = ProductModel.remapCategoryQuantities(
+        current: const {'cat-x': 30, 'cat-z': 20},
+        sourceCategoryId: 'cat-x',
+        targetCategoryId: 'cat-z',
+      );
+      expect(collapsed, isEmpty);
+
+      // 2. Teste end-to-end em InventoryService.bulkChangeProductsCategory
+      final service = InventoryService.instance;
+      service.setMode(localMode: true);
+
+      final catX = await service.createCategory(name: 'Cat Split X', masterCategories: ['eletronica']);
+      final catY = await service.createCategory(name: 'Cat Split Y', masterCategories: ['eletronica']);
+      final catZ = await service.createCategory(name: 'Cat Split Z', masterCategories: ['eletronica']);
+
+      final prod = ProductModel(
+        id: 'prod-swap-split-1',
+        name: 'Placa Teste Swap Split',
+        masterCategories: const ['eletronica'],
+        categoryIds: [catX.id, catY.id],
+        categoryNames: [catX.name, catY.name],
+        categoryQuantities: {catX.id: 100.0, catY.id: 50.0},
+        quantity: 150,
+      );
+      await service.createProduct(prod, pin: '2026');
+
+      final grp = await service.createProductGroup(
+        name: 'Grupo Swap Split',
+        masterCategory: 'eletronica',
+        initialEntries: [
+          GroupItemInput(productId: prod.id, categoryKey: catX.id, stageLabel: 'Estágio X'),
+        ],
+      );
+
+      final count = await service.bulkChangeProductsCategory(
+        productIds: [prod.id],
+        sourceCategoryId: catX.id,
+        targetCategoryId: catZ.id,
+      );
+      expect(count, equals(1));
+
+      final updated = service.currentProducts.firstWhere((p) => p.id == prod.id);
+      expect(updated.categoryIds, containsAll([catY.id, catZ.id]));
+      expect(updated.categoryIds, isNot(contains(catX.id)));
+      expect(updated.hasCategorySplit, isTrue);
+      expect(updated.categoryQuantities.containsKey(catX.id), isFalse);
+      expect(updated.categoryQuantities[catZ.id], equals(100.0));
+      expect(updated.categoryQuantities[catY.id], equals(50.0));
+      expect(updated.quantity, equals(150.0));
+
+      final grpLinks = service.getItemsForGroup(grp.id);
+      expect(grpLinks.length, equals(1));
+      expect(grpLinks.first.categoryKey, equals(catZ.id));
+    });
+
+    test('Filtro combinado por categorias na tela inicial retorna apenas categorias co-ocorrentes nos mesmos produtos', () {
+      const prods = [
+        ProductModel(
+          id: 'co-1',
+          name: 'Placa A',
+          masterCategories: ['eletronica'],
+          categoryIds: ['placas', 'smd', 'revisar'],
+          quantity: 10,
+        ),
+        ProductModel(
+          id: 'co-2',
+          name: 'Placa B',
+          masterCategories: ['eletronica'],
+          categoryIds: ['placas', 'pth'],
+          quantity: 20,
+        ),
+        ProductModel(
+          id: 'co-3',
+          name: 'Resistor 10k',
+          masterCategories: ['eletronica'],
+          categoryIds: ['resistores', 'smd'],
+          quantity: 100,
+        ),
+      ];
+
+      // Selecionando "placas": aparecem "smd", "revisar" e "pth" (NÃO "resistores")
+      final afterPlacas = ProductModel.coOccurringCategoryIds(
+        products: prods,
+        selectedCategoryIds: const ['placas'],
+      );
+      expect(afterPlacas, equals({'smd', 'revisar', 'pth'}));
+
+      // Combinando "placas" + "smd": resta apenas "revisar" (NÃO "pth", NÃO "resistores")
+      final afterPlacasAndSmd = ProductModel.coOccurringCategoryIds(
+        products: prods,
+        selectedCategoryIds: const ['placas', 'smd'],
+      );
+      expect(afterPlacasAndSmd, equals({'revisar'}));
+
+      // Combinando "placas" + "smd" + "revisar": nenhuma outra categoria restante
+      final afterAllThree = ProductModel.coOccurringCategoryIds(
+        products: prods,
+        selectedCategoryIds: const ['placas', 'smd', 'revisar'],
+      );
+      expect(afterAllThree, isEmpty);
+    });
   });
 }

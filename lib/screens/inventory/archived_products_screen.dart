@@ -39,7 +39,7 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
   Timer? _searchDebounce;
   String _searchQuery = '';
   late String _selectedMasterCategory;
-  String? _selectedCategoryId;
+  final List<String> _selectedCategoryIds = [];
   String? _selectedSubcategory;
   final Set<String> _customSubcategories = {};
   SortOption _selectedSort = SortOption.nameAsc;
@@ -341,15 +341,16 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
       onTap: () {
         setState(() {
           _selectedMasterCategory = id;
-          if (_selectedCategoryId != null && id != 'todas') {
+          if (_selectedCategoryIds.isNotEmpty && id != 'todas') {
             final validSectorCats = InventoryService.instance.getCategoriesForSector(
               id,
               allCategories: allCategories,
               products: archivedProducts,
               onlyArchived: true,
             );
-            if (!validSectorCats.any((c) => c.id == _selectedCategoryId)) {
-              _selectedCategoryId = null;
+            final validIds = validSectorCats.map((c) => c.id).toSet();
+            _selectedCategoryIds.removeWhere((cid) => !validIds.contains(cid));
+            if (_selectedCategoryIds.isEmpty) {
               _selectedSubcategory = null;
             }
           }
@@ -405,20 +406,21 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
   List<String> _getAvailableSubcategories(
     List<CategoryModel> categories,
     List<ProductModel> archivedProducts,
-    String? effectiveCategoryId,
+    List<String> effectiveCategoryIds,
   ) {
-    if (effectiveCategoryId == null) return [];
-    final selectedCat = categories.firstWhere(
-      (c) => c.id == effectiveCategoryId,
-      orElse: () => CategoryModel(id: effectiveCategoryId, name: ''),
-    );
-    final set = <String>{...selectedCat.subcategories};
+    if (effectiveCategoryIds.isEmpty) return [];
+    final set = <String>{};
+    for (final cid in effectiveCategoryIds) {
+      for (final c in categories.where((c) => c.id == cid)) {
+        set.addAll(c.subcategories);
+      }
+    }
     for (final p in archivedProducts) {
       if (_selectedMasterCategory != 'todas' &&
           !p.masterCategories.contains(_selectedMasterCategory)) {
         continue;
       }
-      if (p.categoryIds.contains(effectiveCategoryId)) {
+      if (effectiveCategoryIds.every((cid) => p.categoryIds.contains(cid))) {
         for (final sub in p.subcategories) {
           if (sub.trim().isNotEmpty) set.add(sub.trim());
         }
@@ -435,7 +437,7 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
   List<ProductModel> _filterAndSortArchived(
     List<ProductModel> archivedProducts,
     Map<String, String> categoryNameMap,
-    String? effectiveCategoryId,
+    List<String> effectiveCategoryIds,
   ) {
     var list = archivedProducts.map((p) {
       final catNames = p.categoryIds
@@ -451,8 +453,10 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
       list = ProductModel.consolidateForAllSectorsView(list);
     }
 
-    if (effectiveCategoryId != null) {
-      list = list.where((p) => p.categoryIds.contains(effectiveCategoryId)).toList();
+    if (effectiveCategoryIds.isNotEmpty) {
+      list = list
+          .where((p) => effectiveCategoryIds.every((cid) => p.categoryIds.contains(cid)))
+          .toList();
     }
 
     if (_selectedSubcategory != null && _selectedSubcategory!.isNotEmpty) {
@@ -676,21 +680,33 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                 onlyArchived: true,
               );
 
-              final effectiveCategoryId = (_selectedCategoryId != null &&
-                      sectorCategories.any((c) => c.id == _selectedCategoryId))
-                  ? _selectedCategoryId
-                  : null;
+              final validSectorCatIds = sectorCategories.map((c) => c.id).toSet();
+              final effectiveCategoryIds = _selectedCategoryIds
+                  .where((cid) => validSectorCatIds.contains(cid))
+                  .toList();
+
+              final sectorArchived = _selectedMasterCategory == 'todas'
+                  ? ProductModel.consolidateForAllSectorsView(archivedProducts)
+                  : archivedProducts
+                      .where((p) => p.masterCategories.contains(_selectedMasterCategory))
+                      .toList();
+              final coIds = ProductModel.coOccurringCategoryIds(
+                products: sectorArchived,
+                selectedCategoryIds: effectiveCategoryIds,
+              );
+              final coOccurringCategories =
+                  sectorCategories.where((c) => coIds.contains(c.id)).toList();
 
               final filteredArchived = _filterAndSortArchived(
                 archivedProducts,
                 categoryMap,
-                effectiveCategoryId,
+                effectiveCategoryIds,
               );
 
               final availableSubcategories = _getAvailableSubcategories(
                 categories,
                 archivedProducts,
-                effectiveCategoryId,
+                effectiveCategoryIds,
               );
 
               return Column(
@@ -864,12 +880,23 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                     padding: const EdgeInsets.only(bottom: 10),
                     child: CategoryFilterBar(
                       categories: sectorCategories,
-                      selectedCategoryId: effectiveCategoryId,
+                      selectedCategoryIds: effectiveCategoryIds,
+                      coOccurringCategories: coOccurringCategories,
                       selectedSubcategory: _selectedSubcategory,
                       availableSubcategories: availableSubcategories,
-                      onSelectCategory: (id) {
+                      onToggleCategory: (id) {
                         setState(() {
-                          _selectedCategoryId = id;
+                          if (_selectedCategoryIds.contains(id)) {
+                            _selectedCategoryIds.remove(id);
+                          } else {
+                            _selectedCategoryIds.add(id);
+                          }
+                          _selectedSubcategory = null;
+                        });
+                      },
+                      onClearCategories: () {
+                        setState(() {
+                          _selectedCategoryIds.clear();
                           _selectedSubcategory = null;
                         });
                       },
@@ -893,7 +920,9 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                       onBatchChangeCategory: () {
                         BatchChangeCategoryDialog.show(
                           context,
-                          initialSourceCategoryId: effectiveCategoryId,
+                          initialSourceCategoryId: effectiveCategoryIds.isNotEmpty
+                              ? effectiveCategoryIds.first
+                              : null,
                           initialSectorId: _selectedMasterCategory,
                           onlyArchived: true,
                         );
@@ -953,7 +982,10 @@ class _ArchivedProductsScreenState extends State<ArchivedProductsScreen> {
                                 final product = filteredArchived[index];
                                 return ProductCard(
                                   product: product,
-                                  activeCategoryId: effectiveCategoryId,
+                                  activeCategoryId: effectiveCategoryIds.isNotEmpty
+                                      ? effectiveCategoryIds.first
+                                      : null,
+                                  activeCategoryIds: effectiveCategoryIds,
                                   onEdit: () => _openEditProductDialog(product, categories),
                                   onDelete: () => _handleDeleteProduct(product),
                                   onOpenCart: _openCartModal,

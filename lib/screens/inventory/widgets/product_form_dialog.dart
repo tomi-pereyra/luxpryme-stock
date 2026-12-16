@@ -131,6 +131,142 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     });
   }
 
+  /// Troca a categoria [oldKey] por [newCatId] mantendo (ou somando) o saldo na separação
+  /// e atualizando também as categorias principais selecionadas do produto.
+  void _swapSplitCategory(String oldKey, String newCatId) {
+    final oldVal = ProductModel.parseQuantity(_catQtyControllers[oldKey]?.text ?? '0') ?? 0.0;
+    final oldIdx = _splitKeys.indexOf(oldKey);
+    if (oldIdx == -1) return;
+
+    setState(() {
+      // Atualiza categorias principais (remove oldKey se não for particular e garante newCatId)
+      if (!ProductModel.isLocalSplitKey(oldKey)) {
+        _selectedCategoryIds.remove(oldKey);
+      }
+      _selectedCategoryIds.add(newCatId);
+
+      // Atualiza separação de estoque
+      if (_splitKeys.contains(newCatId)) {
+        final existingTarget =
+            ProductModel.parseQuantity(_catQtyControllers[newCatId]?.text ?? '0') ?? 0.0;
+        final merged = ((existingTarget + oldVal) * 1000).roundToDouble() / 1000;
+        _controllerForCategory(newCatId).text = ProductModel.formatQuantity(merged);
+        _splitKeys.removeAt(oldIdx);
+      } else {
+        _splitKeys[oldIdx] = newCatId;
+        _controllerForCategory(newCatId).text = ProductModel.formatQuantity(oldVal);
+      }
+      _catQtyControllers[oldKey]?.text = '0';
+      _errorMessage = null;
+      _syncTotalFromSplit();
+    });
+  }
+
+  Future<void> _openSwapSplitCategoryDialog(
+    String oldKey,
+    List<CategoryModel> availableCategories,
+  ) async {
+    final oldName = ProductModel.isLocalSplitKey(oldKey)
+        ? ProductModel.localSplitName(oldKey)
+        : InventoryService.instance.getCategoryNameById(oldKey);
+    final oldVal = ProductModel.parseQuantity(_catQtyControllers[oldKey]?.text ?? '0') ?? 0.0;
+
+    // Prioriza categorias já marcadas no produto com saldo 0 (ex.: recém-adicionada para substituir)
+    final candidates = availableCategories.where((c) => c.id != oldKey).toList()
+      ..sort((a, b) {
+        final aInSelected = _selectedCategoryIds.contains(a.id) ? 0 : 1;
+        final bInSelected = _selectedCategoryIds.contains(b.id) ? 0 : 1;
+        if (aInSelected != bInSelected) return aInSelected.compareTo(bInSelected);
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+
+    if (candidates.isEmpty) {
+      setState(() {
+        _errorMessage = 'Cadastre outra categoria antes de trocar "$oldName".';
+      });
+      return;
+    }
+
+    final pickedId = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(Icons.swap_horiz_rounded, color: AppColors.primary, size: 22),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Trocar "$oldName"',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 360,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 360),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Escolha a nova categoria para receber o saldo de ${ProductModel.formatQuantity(oldVal)} $_selectedUnit (atualiza tanto a categoria principal quanto a separação):',
+                  style: GoogleFonts.inter(fontSize: 12.5, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: candidates.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final c = candidates[i];
+                      final alreadyInSplit = _splitKeys.contains(c.id);
+                      final existingQty = alreadyInSplit
+                          ? (ProductModel.parseQuantity(_catQtyControllers[c.id]?.text ?? '0') ?? 0.0)
+                          : null;
+                      return ListTile(
+                        dense: true,
+                        leading: Icon(
+                          alreadyInSplit ? Icons.merge_type : Icons.label_outline,
+                          size: 18,
+                          color: alreadyInSplit ? const Color(0xFF7C3AED) : AppColors.primary,
+                        ),
+                        title: Text(
+                          c.name,
+                          style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: alreadyInSplit
+                            ? Text(
+                                'Já está na separação (${ProductModel.formatQuantity(existingQty ?? 0)} $_selectedUnit) — soma o saldo',
+                                style: GoogleFonts.inter(fontSize: 11, color: AppColors.textSecondary),
+                              )
+                            : null,
+                        onTap: () => Navigator.of(ctx).pop(c.id),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancelar'),
+          ),
+        ],
+      ),
+    );
+
+    if (pickedId != null && mounted) {
+      _swapSplitCategory(oldKey, pickedId);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -810,8 +946,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                     color: isSelected ? AppColors.primary : AppColors.border,
                                   ),
                                   onSelected: (selected) {
-                                    setState(() {
-                                      if (selected) {
+                                    if (selected) {
+                                      setState(() {
                                         _selectedCategoryIds.add(cat.id);
                                         if (_splitByCategory && !_splitKeys.contains(cat.id)) {
                                           _splitKeys.add(cat.id);
@@ -819,16 +955,21 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                           _syncTotalFromSplit();
                                         }
                                         _errorMessage = null;
-                                      } else {
-                                        if (_splitByCategory && _splitKeys.contains(cat.id)) {
-                                          final catVal = ProductModel.parseQuantity(
-                                                  _catQtyControllers[cat.id]?.text ?? '0') ??
-                                              0;
-                                          if (catVal > 0) {
-                                            _errorMessage =
-                                                'Zere ou transfira o saldo (${ProductModel.formatQuantity(catVal)} $_selectedUnit) da categoria "${cat.name}" antes de removê-la.';
-                                            return;
-                                          }
+                                      });
+                                    } else {
+                                      if (_splitByCategory && _splitKeys.contains(cat.id)) {
+                                        final catVal = ProductModel.parseQuantity(
+                                                _catQtyControllers[cat.id]?.text ?? '0') ??
+                                            0;
+                                        if (catVal > 0) {
+                                          // Em vez de apenas travar, abre o seletor para trocar a categoria
+                                          // mantendo o saldo também na separação de estoque!
+                                          _openSwapSplitCategoryDialog(cat.id, visibleCats);
+                                          return;
+                                        }
+                                      }
+                                      setState(() {
+                                        if (_splitByCategory) {
                                           _splitKeys.remove(cat.id);
                                         }
                                         _selectedCategoryIds.remove(cat.id);
@@ -836,8 +977,8 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                           _syncTotalFromSplit();
                                         }
                                         _errorMessage = null;
-                                      }
-                                    });
+                                      });
+                                    }
                                   },
                                 );
                               }).toList(),
@@ -1268,6 +1409,32 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                                 horizontal: 10, vertical: 9),
                                           ),
                                         ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Trocar categoria (mantém o saldo na separação)',
+                                        visualDensity: VisualDensity.compact,
+                                        icon: const Icon(Icons.swap_horiz_rounded,
+                                            size: 17, color: AppColors.primary),
+                                        onPressed: () {
+                                          final liveCats = InventoryService.instance.currentCategories.isNotEmpty
+                                              ? InventoryService.instance.currentCategories
+                                              : widget.categories;
+                                          final targetCats = _showAllSectorCategories
+                                              ? liveCats
+                                              : (() {
+                                                  final s = <CategoryModel>{};
+                                                  for (final sId in _selectedMasterCategories) {
+                                                    s.addAll(
+                                                      InventoryService.instance.getCategoriesForSector(
+                                                        sId,
+                                                        allCategories: liveCats,
+                                                      ),
+                                                    );
+                                                  }
+                                                  return s.isNotEmpty ? s.toList() : liveCats;
+                                                })();
+                                          _openSwapSplitCategoryDialog(key, targetCats);
+                                        },
                                       ),
                                       IconButton(
                                         tooltip: isLocal

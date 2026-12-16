@@ -1035,6 +1035,8 @@ class InventoryService {
   }
 
   /// Troca a categoria de múltiplos produtos selecionados localmente (0ms) e sincroniza em segundo plano com o Supabase.
+  /// Quando o produto possui separação de estoque por categoria ([categoryQuantities]),
+  /// atualiza também a separação trocando [sourceCategoryId] por [targetCategoryId] (e eventuais vínculos de grupos).
   Future<int> bulkChangeProductsCategory({
     required List<String> productIds,
     required String? sourceCategoryId,
@@ -1044,6 +1046,7 @@ class InventoryService {
 
     final idSet = productIds.toSet();
     final catMap = {for (final c in _localCategories) c.id: c.name};
+    final sourceCatName = sourceCategoryId != null ? catMap[sourceCategoryId] : null;
     final List<ProductModel> affectedProducts = [];
     final seenIds = <String>{};
 
@@ -1062,16 +1065,27 @@ class InventoryService {
       return updated;
     }
 
+    ProductModel applyCategorySwap(ProductModel p) {
+      final newIds = computeNewCatIds(p.categoryIds);
+      final newNames = newIds.map((cid) => catMap[cid]).whereType<String>().toList();
+      final newCatQuantities = ProductModel.remapCategoryQuantities(
+        current: p.categoryQuantities,
+        sourceCategoryId: sourceCategoryId,
+        targetCategoryId: targetCategoryId,
+        sourceCategoryName: sourceCatName,
+      );
+      return p.copyWith(
+        categoryIds: newIds,
+        categoryNames: newNames,
+        categoryQuantities: newCatQuantities,
+        updatedAt: DateTime.now(),
+      );
+    }
+
     for (int i = 0; i < _allProducts.length; i++) {
       final p = _allProducts[i];
       if (idSet.contains(p.id)) {
-        final newIds = computeNewCatIds(p.categoryIds);
-        final newNames = newIds.map((cid) => catMap[cid]).whereType<String>().toList();
-        final updatedP = p.copyWith(
-          categoryIds: newIds,
-          categoryNames: newNames,
-          updatedAt: DateTime.now(),
-        );
+        final updatedP = applyCategorySwap(p);
         _allProducts[i] = updatedP;
         if (seenIds.add(updatedP.id)) {
           affectedProducts.add(updatedP);
@@ -1082,17 +1096,45 @@ class InventoryService {
     for (int i = 0; i < _localProducts.length; i++) {
       final p = _localProducts[i];
       if (idSet.contains(p.id)) {
-        final newIds = computeNewCatIds(p.categoryIds);
-        final newNames = newIds.map((cid) => catMap[cid]).whereType<String>().toList();
-        final updatedP = p.copyWith(
-          categoryIds: newIds,
-          categoryNames: newNames,
-          updatedAt: DateTime.now(),
-        );
+        final updatedP = applyCategorySwap(p);
         _localProducts[i] = updatedP;
         if (seenIds.add(updatedP.id)) {
           affectedProducts.add(updatedP);
         }
+      }
+    }
+
+    // Atualiza também vínculos de grupos ligados especificamente à categoria antiga (sourceCategoryId -> targetCategoryId)
+    final affectedGroupIds = <String>{};
+    if (sourceCategoryId != null && sourceCategoryId.isNotEmpty) {
+      final hasTarget = targetCategoryId != null && targetCategoryId.isNotEmpty;
+      final existingTargetKeys = <String>{
+        for (final link in _productGroupItems)
+          if (idSet.contains(link.productId))
+            '${link.groupId}|${link.uniqueLinkKey}',
+      };
+      final nextGroupItems = <ProductGroupItemModel>[];
+      for (final link in _productGroupItems) {
+        if (idSet.contains(link.productId) &&
+            ProductGroupItemModel.normalizeCategoryKey(link.categoryKey) == sourceCategoryId) {
+          affectedGroupIds.add(link.groupId);
+          final remapped = hasTarget
+              ? link.copyWith(categoryKey: targetCategoryId)
+              : link.copyWith(clearCategoryKey: true);
+          final dedupeKey = '${remapped.groupId}|${remapped.uniqueLinkKey}';
+          if (!existingTargetKeys.contains(dedupeKey)) {
+            existingTargetKeys.add(dedupeKey);
+            nextGroupItems.add(remapped);
+          }
+        } else {
+          nextGroupItems.add(link);
+        }
+      }
+      if (affectedGroupIds.isNotEmpty) {
+        _productGroupItems = nextGroupItems;
+        _invalidateGroupCaches();
+        await LocalCacheService.instance.saveProductGroupItems(_productGroupItems);
+        _emitGroupStreams();
       }
     }
 
@@ -1114,6 +1156,14 @@ class InventoryService {
 
     for (final prod in affectedProducts) {
       unawaited(_backgroundSyncUpdateProduct(prod));
+    }
+    for (final gid in affectedGroupIds) {
+      if (!ProductModel.uuidRegex.hasMatch(gid)) continue;
+      final grpItems = _productGroupItems
+          .where((l) => l.groupId == gid)
+          .toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      unawaited(_syncGroupItemsToSupabase(gid, grpItems));
     }
     return affectedProducts.length;
   }
