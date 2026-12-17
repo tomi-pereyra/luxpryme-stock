@@ -9,6 +9,7 @@ import '../../../data/models/product_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'categories_manage_dialog.dart';
 import 'manage_bom_dialog.dart';
+import 'manage_general_substitutes_dialog.dart';
 import 'pin_confirmation_dialog.dart';
 
 class ProductFormDialog extends StatefulWidget {
@@ -1673,6 +1674,66 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                                       if (changed && mounted) setState(() {});
                                     },
                                     child: Text(bomList.isEmpty ? 'Adicionar' : 'Gerenciar'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Substitutos Gerais deste Componente (Opcional — vale em todos os produtos que o usam como insumo)
+                        Builder(
+                          builder: (context) {
+                            final genSubs = InventoryService.instance
+                                .getSubstitutesForProduct(widget.productToEdit!.id);
+                            return Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF5F3FF).withValues(alpha: 0.7),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: const Color(0xFF6D28D9).withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.swap_horiz_rounded,
+                                      size: 20, color: Color(0xFF6D28D9)),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Substitutos Gerais deste Componente (Opcional)',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                        Text(
+                                          genSubs.isEmpty
+                                              ? 'Nenhum substituto geral (quando definido, vale para todos os produtos que usam este item como insumo).'
+                                              : '${genSubs.length} substituto(s) geral(is) — aplicado automaticamente em todos os produtos.',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 11.5,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () async {
+                                      final changed =
+                                          await ManageGeneralSubstitutesDialog.show(
+                                        context,
+                                        product: widget.productToEdit!,
+                                      );
+                                      if (changed && mounted) setState(() {});
+                                    },
+                                    child: Text(genSubs.isEmpty ? 'Adicionar' : 'Gerenciar'),
                                   ),
                                 ],
                               ),

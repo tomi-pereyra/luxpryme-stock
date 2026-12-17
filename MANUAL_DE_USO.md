@@ -226,12 +226,16 @@ Dentro de um grupo, a **ordem dos itens importa** (o item de cima é o primeiro 
 
 O módulo de **Insumos (BOM — Bill of Materials)** é totalmente opcional e informativo (não dá baixa automática no estoque), ideal para planejar compras e separação de componentes antes da montagem.
 
-### 9.1. Cadastrar Insumos e Substitutos Específicos em um Produto
-1. Abra **Editar item** (ou **Insumos / Lista de Materiais** no menu `⋮` do card do produto).
-2. Pesquise os outros itens do estoque que servem como **insumos** para fabricar aquele produto.
-3. Informe a **quantidade necessária de cada insumo por 1 unidade produzida**.
-4. **Insumos Substitutos Específicos deste Produto (Opcional):** Logo abaixo de cada insumo selecionado, clique em **`+ Substituto neste produto`** para vincular um ou mais itens que podem substituir aquele insumo **especificamente naquele produto** (um insumo que funciona como substituto na *Placa A* não será utilizado na *Placa B* se não for marcado dentro da *Placa B*).
-5. Clique em **Salvar Insumos**.
+### 9.1. Cadastrar Insumos, Substitutos Gerais e Substitutos Específicos
+1. **Substitutos Gerais de um Componente (Vale para Todos os Produtos):**
+   - Quando um componente tem um equivalente universal (por exemplo, um resistor de precisão maior que sempre pode substituir o padrão em qualquer placa), acesse o menu **`⋮ -> Substitutos Gerais`** no card do próprio componente (ou abra **Editar item -> Substitutos Gerais deste Componente**).
+   - Pesquise por nome ou código e marque os componentes substitutos desejados. O card do componente exibirá o selo **`Subst. Gerais: N`** (clicável para edição rápida).
+   - Esses substitutos entram **automaticamente** no Relatório de Necessidade de **todos os produtos** que utilizem esse componente como insumo, sem precisar configurá-los produto por produto.
+2. **Insumos (BOM) e Substitutos Específicos de um Produto:**
+   - Abra **Editar item** (ou **Insumos / Lista de Materiais** no menu `⋮` do card do produto).
+   - Pesquise os outros itens do estoque (por nome ou código) que servem como **insumos** para fabricar aquele produto e informe a **quantidade por 1 unidade produzida** e a **Obs. / Posição** (opcional).
+   - **Substitutos Específicos deste Produto (Opcional):** Logo abaixo de cada insumo selecionado, os eventuais **Substitutos Gerais** herdados do componente já aparecem indicados como `Geral: ...`; clique em **`+ Substituto neste produto`** se quiser adicionar substitutos válidos **exclusivamente para aquele produto** (não vazam para outras placas).
+   - Clique em **Salvar Insumos**.
 
 ### 9.2. Gerar Relatório de Necessidade (Modo Geral vs Modo Grupos)
 1. **Pelo Inventário Geral:** Abra **Relatório de Necessidade** no menu superior/flutuante, selecione os produtos que vai produzir, informe as quantidades e visualize a tabela consolidada de todos os insumos necessários.
@@ -242,12 +246,12 @@ O módulo de **Insumos (BOM — Bill of Materials)** é totalmente opcional e in
    - Você continua com total liberdade para **alterar manualmente qualquer quantidade**, **desmarcar produtos** que não vai montar ou **marcar produtos com estoque zerado** informando a quantidade desejada.
    - Na tabela de insumos, o Modo Grupos exibe para cada componente: **Necessário**, **Em Estoque** e **Falta** (quanto precisa comprar/repor).
 
-### 9.3. Insumos Substitutos por Produto e Alocação Inteligente de Sobra
-Os insumos substitutos são configurados **dentro dos insumos de cada produto** (e não de forma global no relatório), garantindo que um componente equivalente em uma placa nunca seja aplicado indevidamente em outra placa que exija o componente exato:
-1. **Isolamento por Produto:** Se a *Placa A* autoriza o substituto `Resistor 1M 1%` no lugar do `Resistor 1M 5%`, mas a *Placa B* não autoriza, o Relatório de Necessidade prioriza o estoque principal do `5%` para a *Placa B* e utiliza a sobra do `1%` **exclusivamente** para cobrir a demanda da *Placa A* (exibindo claramente qual produto autorizou cada substituto).
-2. **Insumo Principal Separado do Campo `Com Substituto`:** As colunas **`Estoque`** e **`Falta / Status`** exibem **exclusivamente o saldo e a falta do insumo principal** — assim, caso você deseje produzir usando somente o componente principal, já sabe exatamente quanto precisa comprar. Quando existem substitutos autorizados, o saldo somado e a eventual falta restante aparecem em um **campo/coluna separado (`Com Substituto`)** na prévia, no PDF e no CSV.
+### 9.3. Insumos Substitutos (Gerais e por Produto) e Alocação Inteligente de Sobra
+O sistema combina os **Substitutos Gerais** (cadastrados diretamente no componente) com os **Substitutos Específicos** (cadastrados nos insumos de cada produto):
+1. **Alcance Claro (`[Geral]` vs `[p/ Produto]`):** Substitutos gerais valem automaticamente para todas as placas que utilizam o componente principal (identificados como **`Subst. (Geral)`**). Já um substituto específico cadastrado apenas na *Placa A* é utilizado **exclusivamente** para cobrir a demanda da *Placa A* (sem nunca vazar para a *Placa B*), enquanto o estoque principal é priorizado primeiro para as placas sem substitutos.
+2. **Insumo Principal Separado do Campo `Com Substituto`:** As colunas **`Estoque`** e **`Falta / Status`** exibem **exclusivamente o saldo e a falta do insumo principal** — assim, caso você deseje produzir usando somente o componente principal, já sabe exatamente quanto precisa comprar. Quando existem substitutos autorizados (gerais ou específicos), o saldo somado e a eventual falta restante aparecem em um **campo/coluna separado (`Com Substituto`)** na prévia, no PDF e no CSV.
 3. **Regra de Prioridade como Principal (Sem Dupla Contagem):** Se um insumo substituto **também está cadastrado como insumo principal** de alguma placa no mesmo relatório, o sistema primeiro separa toda a quantidade necessária para atender à sua demanda como principal e utiliza como substituto do outro item **apenas a quantidade sobrante**.
-   > *Exemplo prático:* Suponha que na *Placa A* o insumo principal seja o **Resistor 1M 5%** (necessário: `2000`, em estoque: `1000`) com substituto **Resistor 1M 1%** (em estoque: `1500`), mas o **Resistor 1M 1%** também seja exigido como principal na mesma placa (`600` unidades). O sistema reserva primeiro os `600` principais do `1%` e usa apenas os **`900` restantes** como substituto do `5%` (`1000 + 900 = 1900`), apontando com exatidão que ainda faltam **`100` unidades** do `5%`.
+   > *Exemplo prático:* Suponha que o insumo principal seja o **Resistor 1M 5%** (necessário: `2000`, em estoque: `1000`) com substituto **Resistor 1M 1%** (em estoque: `1500`), mas o **Resistor 1M 1%** também seja exigido como principal na mesma montagem (`600` unidades). O sistema reserva primeiro os `600` principais do `1%` e usa apenas os **`900` restantes** como substituto do `5%` (`1000 + 900 = 1900`), apontando com exatidão que ainda faltam **`100` unidades** do `5%`.
 4. **Personalizar Campos / Colunas do Relatório:** Na aba **2. Insumos Necessários**, utilize a barra **`Campos no relatório:`** para ativar ou desativar em 1 clique qualquer informação na prévia, no PDF e no CSV: **`Cód. Int.`**, **`Obs. / Posição`** (ex: `R1-R4`, `C1, C4`), **`Onde é usado`**, **`Substitutos`**, **`Localização`**, **`Estoque`** e **`Falta / Status`**. Por exemplo, desmarcando *Onde é usado* e *Substitutos*, a coluna do insumo exibe apenas o nome limpo do componente.
 5. Ao final, exporte o Relatório de Necessidade completo (ou enxuto, conforme os campos escolhidos) em **`Exportar PDF`**, **`Imprimir`** ou **`Salvar / Copiar CSV`**.
 
@@ -325,7 +329,7 @@ A seção **Arquivados** mantém separados os produtos que ainda existem fisicam
 ### 14.1. Relatório de Setor (com Filtro por Uma ou Mais Categorias) e Arquivados
 1. Clique no botão de **Relatório** na barra superior (ou **Relatório de Setor** no menu flutuante).
 2. **Escolha o Setor:** Selecione um setor específico ou *Todos os Setores* (que consolida e soma estoques duplicados).
-3. **Filtro por Categorias (Opcional):** Marque **uma ou mais categorias** específicas do setor para emitir um relatório enxuto apenas dos itens daquelas categorias (ou deixe *Todas as Categorias* marcado para o inventário completo).
+3. **Filtro por Categorias e Estoque Positivo (Opcional):** Marque **uma ou mais categorias** específicas do setor para emitir um relatório enxuto apenas daqueles itens, e ative o filtro **`Somente com estoque (> 0)`** quando quiser listar apenas os produtos com saldo disponível (ocultando os zerados).
 4. **Ordenação:** Escolha entre **Por Código Interno** (ordem numérica natural) ou **Alfabético por Nome (A - Z)**.
 5. **Saída:** Utilize **`Exportar PDF`** (abre *"Salvar como..."* no Windows e abre o PDF automaticamente; no Android abre a gaveta nativa de salvamento/compartilhamento), **`Imprimir`** ou **`Salvar / Copiar CSV`**.
 
@@ -370,7 +374,8 @@ Caso dois aparelhos offline retirem unidades do mesmo item simultaneamente resul
 ## 19. Histórico, Rastreabilidade e Exportação de Movimentações em PDF e CSV
 
 Na tela de **Histórico & Relatórios**:
-* **Filtros Avançados:** Filtre por palavra-chave, origem (*Carrinho*, *Ajuste Direto*, *Transferência de Categoria*), operador (titular do PIN), período/data específica, categoria e tipo de movimento.
+* **Pré-Filtro Automático pelo Setor Atual:** Ao abrir o histórico estando dentro de um setor específico (ex.: *Eletrônica*), a lista já abre filtrada mostrando as movimentações daquele setor; você pode alternar para outro setor ou para *Todos os Setores* diretamente na barra de setores no topo.
+* **Filtros Avançados:** Filtre por setor, palavra-chave, origem (*Carrinho*, *Ajuste Direto*, *Transferência de Categoria*), operador (titular do PIN), período/data específica, categoria e tipo de movimento.
 * **Agrupamento Inteligente:** Ajustes unitários consecutivos feitos no mesmo momento são condensados em um cartão expansível (*"Ver todos"*).
 * **Exportação:** Clique em **Gerar Relatório** e escolha **`Exportar PDF`** ou **`Copiar CSV`**.
 

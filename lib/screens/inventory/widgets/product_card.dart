@@ -4,11 +4,13 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_group_model.dart';
 import '../../../data/models/product_model.dart';
+import '../../../data/models/product_substitute_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'add_to_cart_dialog.dart';
 import 'category_stock_dialogs.dart';
 import 'duplicate_stock_dialog.dart';
 import 'manage_bom_dialog.dart';
+import 'manage_general_substitutes_dialog.dart';
 
 class ProductCard extends StatelessWidget {
   final ProductModel product;
@@ -407,6 +409,21 @@ class ProductCard extends StatelessWidget {
                       await ManageBomDialog.show(context, product: target);
                       return;
                     }
+                    if (val == 'manage_general_substitutes') {
+                      ProductModel target = product;
+                      if (product.hasSeparateSectorStocks) {
+                        final picked = await DuplicateStockDialog.pickSectorStock(
+                          context,
+                          consolidatedProduct: product,
+                          actionTitle: 'Definir substitutos gerais de qual setor?',
+                        );
+                        if (picked == null || !context.mounted) return;
+                        target = picked;
+                      }
+                      if (!context.mounted) return;
+                      await ManageGeneralSubstitutesDialog.show(context, product: target);
+                      return;
+                    }
                     if (val == 'duplicate_stock') {
                       if (onDuplicateStock != null) {
                         onDuplicateStock!();
@@ -439,6 +456,19 @@ class ProductCard extends StatelessWidget {
                           Text(
                             'Insumos (Lista de Materiais)',
                             style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF059669)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const PopupMenuItem(
+                      value: 'manage_general_substitutes',
+                      child: Row(
+                        children: [
+                          Icon(Icons.swap_horiz_rounded, size: 18, color: Color(0xFF6D28D9)),
+                          SizedBox(width: 8),
+                          Text(
+                            'Substitutos Gerais',
+                            style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF6D28D9)),
                           ),
                         ],
                       ),
@@ -670,6 +700,8 @@ class ProductCard extends StatelessWidget {
                     : [product.id];
                 int bomCount = 0;
                 ProductModel? bomOwner;
+                int generalSubCount = 0;
+                ProductModel? generalSubOwner;
                 for (final pid in sourceIds) {
                   for (final entry in InventoryService.instance.getGroupLinksForProduct(pid)) {
                     final catKey = entry.link.categoryKey;
@@ -692,89 +724,151 @@ class ProductCard extends StatelessWidget {
                         ? product.splitStocks.firstWhere((s) => s.id == pid, orElse: () => product)
                         : product;
                   }
+                  final subs = InventoryService.instance.getSubstitutesForProduct(pid);
+                  if (subs.isNotEmpty) {
+                    generalSubCount += subs.length;
+                    generalSubOwner ??= product.hasSeparateSectorStocks
+                        ? product.splitStocks.firstWhere((s) => s.id == pid, orElse: () => product)
+                        : product;
+                  }
                 }
-                if (groupBadges.isEmpty && bomCount == 0) return const SizedBox.shrink();
+                return StreamBuilder<List<ProductSubstituteModel>>(
+                  stream: InventoryService.instance.streamProductSubstitutes(),
+                  initialData: InventoryService.instance.currentProductSubstitutes,
+                  builder: (context, _) {
+                    int liveSubCount = 0;
+                    ProductModel? liveSubOwner = generalSubOwner;
+                    for (final pid in sourceIds) {
+                      final subs = InventoryService.instance.getSubstitutesForProduct(pid);
+                      if (subs.isNotEmpty) {
+                        liveSubCount += subs.length;
+                        liveSubOwner ??= product.hasSeparateSectorStocks
+                            ? product.splitStocks
+                                .firstWhere((s) => s.id == pid, orElse: () => product)
+                            : product;
+                      }
+                    }
+                    final effectiveSubCount = liveSubCount > 0 ? liveSubCount : generalSubCount;
+                    if (groupBadges.isEmpty && bomCount == 0 && effectiveSubCount == 0) {
+                      return const SizedBox.shrink();
+                    }
 
-                return Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      ...groupBadges.map((badge) {
-                        final grp = badge.group;
-                        final grpColor = grp.masterCategory == 'todas'
-                            ? AppColors.primary
-                            : InventoryService.instance
-                                .getMasterCategoryById(grp.masterCategory)
-                                .color;
-                        final labelText = badge.categoryLabel != null
-                            ? 'Grupo: ${grp.name} (${badge.categoryLabel})'
-                            : 'Grupo: ${grp.name}';
-                        return InkWell(
-                          onTap: onOpenGroup != null ? () => onOpenGroup!(grp) : null,
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                            decoration: BoxDecoration(
-                              color: grpColor.withValues(alpha: 0.1),
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          ...groupBadges.map((badge) {
+                            final grp = badge.group;
+                            final grpColor = grp.masterCategory == 'todas'
+                                ? AppColors.primary
+                                : InventoryService.instance
+                                    .getMasterCategoryById(grp.masterCategory)
+                                    .color;
+                            final labelText = badge.categoryLabel != null
+                                ? 'Grupo: ${grp.name} (${badge.categoryLabel})'
+                                : 'Grupo: ${grp.name}';
+                            return InkWell(
+                              onTap: onOpenGroup != null ? () => onOpenGroup!(grp) : null,
                               borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: grpColor.withValues(alpha: 0.4)),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.workspaces_outlined, size: 11, color: grpColor),
-                                const SizedBox(width: 4),
-                                Text(
-                                  labelText,
-                                  style: GoogleFonts.inter(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: grpColor,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                decoration: BoxDecoration(
+                                  color: grpColor.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(color: grpColor.withValues(alpha: 0.4)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.workspaces_outlined, size: 11, color: grpColor),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      labelText,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: grpColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+                          if (bomCount > 0)
+                            InkWell(
+                              onTap: () => ManageBomDialog.show(
+                                context,
+                                product: bomOwner ?? product,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFECFDF5),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: const Color(0xFF059669).withValues(alpha: 0.4),
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
-                      if (bomCount > 0)
-                        InkWell(
-                          onTap: () => ManageBomDialog.show(
-                            context,
-                            product: bomOwner ?? product,
-                          ),
-                          borderRadius: BorderRadius.circular(6),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFECFDF5),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: const Color(0xFF059669).withValues(alpha: 0.4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.schema_outlined,
+                                        size: 11, color: Color(0xFF059669)),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Insumos: $bomCount',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF059669),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.schema_outlined,
-                                    size: 11, color: Color(0xFF059669)),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Insumos: $bomCount',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF059669),
+                          if (effectiveSubCount > 0)
+                            InkWell(
+                              onTap: () => ManageGeneralSubstitutesDialog.show(
+                                context,
+                                product: liveSubOwner ?? product,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF5F3FF),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border: Border.all(
+                                    color: const Color(0xFF6D28D9).withValues(alpha: 0.4),
                                   ),
                                 ),
-                              ],
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.swap_horiz_rounded,
+                                        size: 11, color: Color(0xFF6D28D9)),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Subst. Gerais: $effectiveSubCount',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF6D28D9),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                    ],
-                  ),
+                        ],
+                      ),
+                    );
+                  },
                 );
               },
             ),

@@ -14,7 +14,7 @@
     <img src="https://img.shields.io/badge/Plataformas-Windows%2010%2F11%20%7C%20Win7%20Web%20%7C%20Android-blue?style=flat-square" alt="Plataformas" />
     <img src="https://img.shields.io/badge/Flutter-3.47+-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter" />
     <img src="https://img.shields.io/badge/Backend-Supabase%20Cloud-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
-    <img src="https://img.shields.io/badge/Testes-68%20Aprovados-brightgreen?style=flat-square" alt="Testes" />
+    <img src="https://img.shields.io/badge/Testes-73%20Aprovados-brightgreen?style=flat-square" alt="Testes" />
     <img src="https://img.shields.io/badge/Licen%C3%A7a-Propriet%C3%A1ria-red?style=flat-square" alt="Licença" />
   </p>
 </div>
@@ -82,10 +82,14 @@ flowchart TD
 * **Cadastro Opcional de Insumos por Item:** Associe os componentes/insumos necessários para montar cada placa ou produto (quantidade por unidade fabricada).
 * **Relatório de Necessidade Personalizável (PDF e CSV):** Selecione os produtos e quantidades a fabricar e escolha exatamente quais campos/colunas exibir ou ocultar na prévia, PDF e CSV (`Cód. Int.`, `Obs. / Posição`, `Onde é usado`, `Substitutos`, `Localização`, `Estoque` e `Falta / Status`) — ideal tanto para compras quanto para folhas enxutas de montagem na bancada.
 * **Fluxo Linear Cumulativo nos Grupos:** Ao abrir o Relatório de Necessidade na aba **Grupos**, os estágios seguintes em sequência herdam e acumulam automaticamente o fluxo linear de produção (ex.: se a Posição `1º` fora do relatório tem `100`, e a Posição `2º` tem `50`, o relatório pré-seleciona **`100`** para a `2º` e **`150`** para a `3º`; se a `2º` tiver `0`, pré-seleciona **`100`** em cada), mantendo edição manual livre.
-* **Insumos Substitutos Específicos por Produto em Campo Separado:** Dentro da lista de insumos de cada produto (`Insumos / Lista de Materiais`), cadastre **insumos substitutos** válidos especificamente para aquele produto — um substituto autorizado na *Placa A* não é usado na *Placa B* se não estiver autorizado lá. No Relatório de Necessidade, as colunas **`Estoque`** e **`Falta / Status`** mostram **somente o insumo principal** (para saber exatamente o que comprar se quiser usar apenas o principal), enquanto as quantidades somadas com substitutos aparecem em uma coluna/campo separado **`Com Substituto`** (reservando primeiro a demanda principal do substituto e emprestando apenas a sobra real, sem dupla contagem).
+* **Insumos Substitutos em Dois Níveis (Gerais no Componente + Específicos por Produto) em Campo Separado:**
+  * **Substitutos Gerais (no próprio componente):** Pelo menu `⋮ -> Substitutos Gerais` no card do componente (ou dentro de *Editar item*), cadastre componentes substitutos globais que passam a valer **automaticamente em todos os produtos** que utilizem aquele componente como insumo.
+  * **Substitutos Específicos (por produto):** Dentro da lista de insumos de cada produto (`Insumos / Lista de Materiais`), cadastre substitutos válidos **apenas para aquele produto** (nunca vazam para outras placas) e visualize também os substitutos gerais herdados.
+  * No Relatório de Necessidade, as colunas **`Estoque`** e **`Falta / Status`** mostram **somente o insumo principal** (para saber exatamente o que comprar se quiser usar apenas o principal), enquanto as quantidades somadas com substitutos (marcados como `[Geral]` ou `[p/ Produto]`) aparecem em uma coluna/campo separado **`Com Substituto`** — reservando primeiro a demanda principal do substituto e emprestando apenas a sobra real, sem dupla contagem.
 
-### 4. Relatórios Avançados em PDF e CSV (Setor com Filtro por Categorias, Grupos, Necessidade e Histórico)
-* **Filtro por Categorias no Relatório de Setor:** Escolha uma ou múltiplas categorias específicas ao gerar o relatório de setor.
+### 4. Relatórios Avançados em PDF e CSV (Setor com Filtro por Categorias e Saldo, Grupos, Necessidade e Histórico)
+* **Filtros no Relatório de Setor:** Escolha uma ou múltiplas categorias específicas e ative **`Somente com estoque (> 0)`** para ocultar itens zerados ao gerar o relatório do setor.
+* **Histórico Pré-Filtrado pelo Setor Ativo:** Ao abrir o histórico estando em um setor específico, as movimentações daquele setor já abrem filtradas automaticamente (com chips rápidos para alternar de setor ou ver *Todos*).
 * **Exportação Direta em PDF (`Exportar PDF`), `Imprimir` e `Salvar / Copiar CSV`** em todos os módulos (Setores, Arquivados, Grupos, Necessidade de Insumos e Histórico).
 
 ### 5. Compatibilidade Total: Windows 10/11, Windows 7 (Web Local) e Android
@@ -110,7 +114,7 @@ flowchart TD
 | **Relatórios & Exportação** | PDF (A4 Direto) & CSV (UTF-8 BOM) | Relatórios de Setor (por categorias), Arquivados, Grupos, Necessidade (BOM) e Histórico |
 | **Cache Local** | LocalCacheService (Disco / Web Storage) | Persistência local para operação 100% offline-first |
 | **Tipografia** | Google Fonts (Inter / Montserrat) | Ergonomia visual de alta densidade de dados |
-| **Testes Automatizados** | Flutter Test (68 testes) | Validação de busca `O(N)` por código, grupos N:N, fluxo linear cumulativo, divisão de categorias, BOM, substitutos por produto, campos personalizáveis e RBAC |
+| **Testes Automatizados** | Flutter Test (73 testes) | Validação de busca `O(N)` por código, grupos N:N, fluxo linear cumulativo, divisão de categorias, BOM, substitutos gerais e por produto, campos personalizáveis, histórico por setor e RBAC |
 
 ---
 

@@ -13,6 +13,7 @@ import '../../../core/widgets/app_snackbar.dart';
 import '../../../data/models/product_bom_item_model.dart';
 import '../../../data/models/product_group_model.dart';
 import '../../../data/models/product_model.dart';
+import '../../../data/models/product_substitute_model.dart';
 import '../../../data/services/inventory_service.dart';
 import 'sector_report_dialog.dart';
 
@@ -37,6 +38,9 @@ class BomSubstituteContribution {
   final double usedToCoverShortfall;
   /// Nomes dos produtos selecionados que autorizam este substituto especificamente.
   final List<String> allowedForParents;
+  /// Verdadeiro quando o substituto está cadastrado de forma geral no próprio componente
+  /// (aplicando-se automaticamente a todos os produtos que usam o componente principal).
+  final bool isGeneral;
 
   const BomSubstituteContribution({
     required this.substitute,
@@ -45,6 +49,7 @@ class BomSubstituteContribution {
     required this.contributedStock,
     required this.usedToCoverShortfall,
     this.allowedForParents = const [],
+    this.isGeneral = false,
   });
 }
 
@@ -326,18 +331,21 @@ class BomReportDialog extends StatefulWidget {
   /// Quando [recursiveSubAssemblies] está ativo, explode também sub-insumos de
   /// componentes que possuam sua própria lista de insumos (com proteção contra ciclos).
   ///
-  /// Regras de insumos substitutos (específicos por produto em [ProductBomItemModel.substituteProductIds]):
+  /// Regras de insumos substitutos (gerais do componente em [generalSubstitutes] +
+  /// específicos por produto em [ProductBomItemModel.substituteProductIds]):
   /// 1. Primeiro reserva o estoque de cada insumo para atender à SUA PRÓPRIA demanda principal.
   /// 2. Para cada insumo principal, prioriza o estoque principal para os produtos que NÃO
   ///    aceitam substitutos (inflexíveis), maximizando a cobertura real.
-  /// 3. Um substituto só pode cobrir a falta do(s) produto(s) onde foi expressamente
-  ///    cadastrado como substituto daquele insumo — nunca vaza para outro produto!
+  /// 3. Substitutos específicos de um produto só cobrem a falta daquele produto (nunca vazam
+  ///    para outro). Substitutos gerais cadastrados no componente valem automaticamente para
+  ///    todos os produtos que usam aquele componente como insumo.
   /// 4. Apenas a sobra livre (`max(0, estoque - demandaPrincipal)`) de um substituto é
   ///    alocada (sem nunca duplicar a mesma sobra).
   static List<BomRequiredComponent> calculateRequiredInputs({
     required List<BomBuildSelection> selections,
     required List<ProductBomItemModel> allBomItems,
     required List<ProductModel> allProducts,
+    List<ProductSubstituteModel> generalSubstitutes = const [],
     bool recursiveSubAssemblies = false,
   }) {
     double round3(double v) => (v * 1000).roundToDouble() / 1000;
@@ -346,6 +354,23 @@ class BomReportDialog extends StatefulWidget {
     final bomByParent = <String, List<ProductBomItemModel>>{};
     for (final b in allBomItems) {
       (bomByParent[b.parentProductId] ??= []).add(b);
+    }
+
+    // Mapeia substitutos GERAIS cadastrados diretamente em cada componente principal
+    final generalSubsByPrimary = <String, List<String>>{};
+    final generalSubSetByPrimary = <String, Set<String>>{};
+    if (generalSubstitutes.isNotEmpty) {
+      final sortedGeneral = List<ProductSubstituteModel>.from(generalSubstitutes)
+        ..sort((a, b) => a.priority.compareTo(b.priority));
+      for (final gs in sortedGeneral) {
+        if (gs.substituteProductId == gs.primaryProductId) continue;
+        final subProd = productById[gs.substituteProductId];
+        if (subProd == null || subProd.isArchived) continue;
+        final set = generalSubSetByPrimary[gs.primaryProductId] ??= <String>{};
+        if (set.add(gs.substituteProductId)) {
+          (generalSubsByPrimary[gs.primaryProductId] ??= []).add(gs.substituteProductId);
+        }
+      }
     }
 
     final Map<String, double> totalByComponent = {};
@@ -395,13 +420,18 @@ class BomReportDialog extends StatefulWidget {
             }
           }
 
-          final validSubs = bom.substituteProductIds
+          final specificSubs = bom.substituteProductIds
               .where((subId) {
                 if (subId == compId) return false;
                 final subProd = productById[subId];
                 return subProd != null && !subProd.isArchived;
               })
               .toList();
+          final globalSubs = generalSubsByPrimary[compId] ?? const <String>[];
+          final validSubs = <String>[
+            ...specificSubs,
+            ...globalSubs.where((id) => !specificSubs.contains(id)),
+          ];
 
           final slices = slicesByComponent[compId] ??= [];
           final subsKey = validSubs.join(',');
@@ -574,6 +604,7 @@ class BomReportDialog extends StatefulWidget {
           contributedStock: contributed,
           usedToCoverShortfall: usedForMe,
           allowedForParents: List.unmodifiable(parentsBySubId[subId] ?? const []),
+          isGeneral: generalSubSetByPrimary[compId]?.contains(subId) ?? false,
         ));
       }
 
@@ -693,9 +724,11 @@ class BomReportDialog extends StatefulWidget {
             final resNote = s.reservedAsPrimary > 0
                 ? ' (${ProductModel.formatQuantity(s.reservedAsPrimary)} $u res. princ.)'
                 : '';
-            final parentsNote = s.allowedForParents.isNotEmpty
-                ? ' [p/ ${s.allowedForParents.join(", ")}]'
-                : '';
+            final parentsNote = s.isGeneral
+                ? ' [Geral]'
+                : (s.allowedForParents.isNotEmpty
+                    ? ' [p/ ${s.allowedForParents.join(", ")}]'
+                    : '');
             return '${s.substitute.name}$parentsNote: +${ProductModel.formatQuantity(s.contributedStock)} $u$resNote';
           }).join(' | ');
           details.write('\nSubstitutos: $subsSummary');
@@ -806,6 +839,7 @@ class _BomReportDialogState extends State<BomReportDialog>
 
   late final Stream<List<ProductModel>> _productsStream;
   late final Stream<List<ProductBomItemModel>> _bomItemsStream;
+  late final Stream<List<ProductSubstituteModel>> _substitutesStream;
 
   bool get _hasGroupPreset => widget.fromGroups && widget.groupPreset != null;
 
@@ -820,6 +854,7 @@ class _BomReportDialogState extends State<BomReportDialog>
     _onlyFromGroups = _hasGroupPreset && (widget.groupPreset!.allGroupProductIds.isNotEmpty);
     _productsStream = InventoryService.instance.streamProducts();
     _bomItemsStream = InventoryService.instance.streamBomItems();
+    _substitutesStream = InventoryService.instance.streamProductSubstitutes();
 
     if (_hasGroupPreset) {
       _applyGroupPreset();
@@ -1158,9 +1193,11 @@ class _BomReportDialogState extends State<BomReportDialog>
           .join(' | ');
       final subsText = r.substitutes
           .map((s) {
-            final pNote = s.allowedForParents.isNotEmpty
-                ? ' [p/ ${s.allowedForParents.map((n) => n.replaceAll(";", ",")).join(", ")}]'
-                : '';
+            final pNote = s.isGeneral
+                ? ' [Geral]'
+                : (s.allowedForParents.isNotEmpty
+                    ? ' [p/ ${s.allowedForParents.map((n) => n.replaceAll(";", ",")).join(", ")}]'
+                    : '');
             return '${s.substitute.name.replaceAll(";", ",")}$pNote (+${ProductModel.formatQuantity(s.contributedStock)} $u)';
           })
           .join(' | ');
@@ -1221,32 +1258,39 @@ class _BomReportDialogState extends State<BomReportDialog>
           initialData: InventoryService.instance.currentBomItems,
           builder: (context, bomSnap) {
             final allBomItems = bomSnap.data ?? InventoryService.instance.currentBomItems;
-            final bomCountByParent = <String, int>{};
-            for (final b in allBomItems) {
-              bomCountByParent[b.parentProductId] =
-                  (bomCountByParent[b.parentProductId] ?? 0) + 1;
-            }
+            return StreamBuilder<List<ProductSubstituteModel>>(
+              stream: _substitutesStream,
+              initialData: InventoryService.instance.currentProductSubstitutes,
+              builder: (context, subSnap) {
+                final allGeneralSubstitutes =
+                    subSnap.data ?? InventoryService.instance.currentProductSubstitutes;
+                final bomCountByParent = <String, int>{};
+                for (final b in allBomItems) {
+                  bomCountByParent[b.parentProductId] =
+                      (bomCountByParent[b.parentProductId] ?? 0) + 1;
+                }
 
-            // Monta lista de seleções atuais (ignora campos vazios/0 sem desmarcar o item)
-            final selections = <BomBuildSelection>[];
-            for (final pid in _selectedOrder) {
-              final prod = productById[pid];
-              if (prod == null) continue;
-              final rawText = (_selectedQtyControllers[pid]?.text ?? '').trim();
-              final qty = rawText.isEmpty
-                  ? 0.0
-                  : (ProductModel.parseQuantity(rawText) ?? 0.0);
-              if (qty > 0) {
-                selections.add(BomBuildSelection(product: prod, buildQuantity: qty));
-              }
-            }
+                // Monta lista de seleções atuais (ignora campos vazios/0 sem desmarcar o item)
+                final selections = <BomBuildSelection>[];
+                for (final pid in _selectedOrder) {
+                  final prod = productById[pid];
+                  if (prod == null) continue;
+                  final rawText = (_selectedQtyControllers[pid]?.text ?? '').trim();
+                  final qty = rawText.isEmpty
+                      ? 0.0
+                      : (ProductModel.parseQuantity(rawText) ?? 0.0);
+                  if (qty > 0) {
+                    selections.add(BomBuildSelection(product: prod, buildQuantity: qty));
+                  }
+                }
 
-            final allRequired = BomReportDialog.calculateRequiredInputs(
-              selections: selections,
-              allBomItems: allBomItems,
-              allProducts: allProducts,
-              recursiveSubAssemblies: _recursiveSubAssemblies,
-            );
+                final allRequired = BomReportDialog.calculateRequiredInputs(
+                  selections: selections,
+                  allBomItems: allBomItems,
+                  allProducts: allProducts,
+                  generalSubstitutes: allGeneralSubstitutes,
+                  recursiveSubAssemblies: _recursiveSubAssemblies,
+                );
             final primaryMissingCount = allRequired.where((r) => r.isPrimaryMissing).length;
             final missingWithSubCount = allRequired.where((r) => r.isMissing).length;
             final coveredBySubCount =
@@ -1864,7 +1908,7 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                   ),
                                                 ),
                                                 Text(
-                                                  'Substitutos são definidos nos insumos de cada produto',
+                                                  'Substitutos gerais (no componente) e específicos (no produto)',
                                                   style: GoogleFonts.inter(
                                                     fontSize: 11,
                                                     fontStyle: FontStyle.italic,
@@ -2077,11 +2121,11 @@ class _BomReportDialogState extends State<BomReportDialog>
                                                                               0
                                                                           ? ' (res. princ.: ${ProductModel.formatQuantity(sub.reservedAsPrimary, useThousandSeparator: true)} $su)'
                                                                           : '';
-                                                                      final parentsPrefix = sub
-                                                                              .allowedForParents
-                                                                              .isNotEmpty
-                                                                          ? 'Subst. (${sub.allowedForParents.join(", ")}): '
-                                                                          : 'Subst.: ';
+                                                                      final parentsPrefix = sub.isGeneral
+                                                                          ? 'Subst. (Geral): '
+                                                                          : (sub.allowedForParents.isNotEmpty
+                                                                              ? 'Subst. (${sub.allowedForParents.join(", ")}): '
+                                                                              : 'Subst.: ');
                                                                       return Container(
                                                                         padding: const EdgeInsets
                                                                             .symmetric(
@@ -2325,6 +2369,8 @@ class _BomReportDialogState extends State<BomReportDialog>
                     ),
                   ),
                 );
+              },
+            );
               },
             );
           },

@@ -538,6 +538,60 @@ class _ManageBomDialogState extends State<ManageBomDialog> {
                                               ),
                                             );
                                           }),
+                                          // Substitutos gerais já cadastrados no próprio componente (informativos)
+                                          ...InventoryService.instance
+                                              .getSubstitutesForProduct(comp.id)
+                                              .where((gs) => !subIds.contains(gs.substituteProductId))
+                                              .map((gs) {
+                                            final subProd = productById[gs.substituteProductId] ??
+                                                InventoryService.instance
+                                                    .getProductById(gs.substituteProductId);
+                                            if (subProd == null || subProd.isArchived) {
+                                              return const SizedBox.shrink();
+                                            }
+                                            return Tooltip(
+                                              message:
+                                                  'Substituto geral cadastrado no componente "${comp.name}". Aplica-se automaticamente a todos os produtos.',
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2.5,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFEFF6FF),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                    color: const Color(0xFFBFDBFE),
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    const Icon(
+                                                      Icons.public_rounded,
+                                                      size: 11.5,
+                                                      color: Color(0xFF1D4ED8),
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                    ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(maxWidth: 260),
+                                                      child: Text(
+                                                        'Geral: ${subProd.name} (${ProductModel.formatQuantity(subProd.quantity, useThousandSeparator: true)} ${subProd.unitSymbol})',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: GoogleFonts.inter(
+                                                          fontSize: 10.6,
+                                                          fontWeight: FontWeight.w600,
+                                                          color: const Color(0xFF1D4ED8),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          }),
                                         ],
                                       ),
                                     ),

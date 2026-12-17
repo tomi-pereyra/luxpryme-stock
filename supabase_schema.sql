@@ -240,6 +240,25 @@ ALTER TABLE public.product_bom_items ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Permitir acesso geral a product_bom_items" ON public.product_bom_items;
 CREATE POLICY "Permitir acesso geral a product_bom_items" ON public.product_bom_items FOR ALL TO authenticated, anon USING (true) WITH CHECK (true);
 
+-- 11. Tabela de Substitutos Gerais de Componentes
+CREATE TABLE IF NOT EXISTS public.product_substitutes (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    primary_product_id UUID NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+    substitute_product_id UUID NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
+    priority INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
+    CONSTRAINT check_sub_not_self CHECK (primary_product_id <> substitute_product_id),
+    CONSTRAINT unique_primary_substitute UNIQUE (primary_product_id, substitute_product_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_product_substitutes_primary_id ON public.product_substitutes (primary_product_id);
+CREATE INDEX IF NOT EXISTS idx_product_substitutes_sub_id ON public.product_substitutes (substitute_product_id);
+
+ALTER TABLE public.product_substitutes ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Permitir acesso geral a product_substitutes" ON public.product_substitutes;
+CREATE POLICY "Permitir acesso geral a product_substitutes" ON public.product_substitutes FOR ALL TO authenticated, anon USING (true) WITH CHECK (true);
+
 -- 7. Habilitar Realtime
 DO $$
 BEGIN
@@ -280,6 +299,11 @@ BEGIN
 
     BEGIN
         ALTER PUBLICATION supabase_realtime ADD TABLE public.product_bom_items;
+    EXCEPTION WHEN duplicate_object THEN
+    END;
+
+    BEGIN
+        ALTER PUBLICATION supabase_realtime ADD TABLE public.product_substitutes;
     EXCEPTION WHEN duplicate_object THEN
     END;
 END $$;
